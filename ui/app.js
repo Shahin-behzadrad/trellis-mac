@@ -1,0 +1,1124 @@
+"use strict";
+const $ = (s) => document.querySelector(s),
+  root = $("#root"),
+  modal = $("#modal");
+const states = {
+  todo: "To do",
+  progress: "In progress",
+  waiting: "Waiting",
+  staging: "On staging",
+  done: "Done",
+  blocked: "Blocked",
+};
+const colors = [
+  "#bab1ff",
+  "#73d8cb",
+  "#ffa477",
+  "#95bafa",
+  "#f098b4",
+  "#d4db8b",
+];
+const icons = {
+  plus: "M12 5v14M5 12h14",
+  close: "M6 6l12 12M6 18L18 6",
+  down: "m6 9 6 6 6-6",
+  board: "M3 4h18v16H3zM9 4v16m6-16v16",
+  archive: "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+  search: "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 6 5 5",
+  date: "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M8 3v4m8-4v4",
+  widget: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  folder: "M2 7V5q0-1 2-1h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z",
+  edit: "m4 16 12-12q1-1 2 0l2 2q1 1 0 2L8 20l-5 1ZM14 6l4 4",
+  todo: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z",
+  progress: "M12 3a9 9 0 1 1-9 9M12 7a5 5 0 1 1 0 10Z",
+  waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+  staging: "m12 3 10 5-10 5L2 8ZM2 12l10 5 10-5M2 16l10 5 10-5",
+  done: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6",
+  blocked: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM6 6l12 12",
+  flag: "M5 21V4q4-3 7 0t7 0v10q-4 3-7 0t-7 0",
+  pin: "M9 3h6M10 3l-2 9-3 3h14l-3-3-2-9M12 15v7",
+  open: "M14 3h7v7M21 3 10 14M10 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5",
+  filter: "M3 6h6m4 0h8M3 18h10m4 0h4M9 4v4h4V4zM13 16v4h4v-4z",
+  note: "M4 5h16M4 10h16M4 15h11M4 20h7",
+  sidebar: "M3 4h18v16H3zM10 4v16",
+  copy: "M9 9h12v12H9zM5 15H3V3h12v2",
+  more: "M5 12h.2M12 12h.2M19 12h.2",
+  claude: Array.from({ length: 14 }, (_, i) => {
+    let a = (i * Math.PI) / 7;
+    return (
+      "M12 12l" +
+      Math.cos(a) * (i % 3 ? 10 : 8) +
+      " " +
+      Math.sin(a) * (i % 3 ? 10 : 8)
+    );
+  }).join(""),
+};
+function icon(k, n = 16) {
+  return (
+    '<svg aria-hidden="true" width="' +
+    n +
+    '" height="' +
+    n +
+    '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' +
+    (k === "more" ? 4 : k === "claude" ? 2.4 : 1.75) +
+    '" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    icons[k] +
+    '"/></svg>'
+  );
+}
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (k) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        k
+      ],
+  );
+const button = (act, ico, label, cls = "", title = label) =>
+  '<button type="button" class="' +
+  cls +
+  '" data-act="' +
+  act +
+  '" title="' +
+  esc(title) +
+  '" aria-label="' +
+  esc(title) +
+  '">' +
+  (ico ? icon(ico) : "") +
+  esc(label) +
+  "</button>";
+const small = (a, i, t) => button(a, i, "", "square", t);
+const send = (op, extra = {}) =>
+  window.webkit.messageHandlers.native.postMessage({ op, ...extra });
+const iso = (d) =>
+  [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0"),
+  ].join("-");
+const today = () => iso(new Date());
+const fmt = (s) =>
+  new Date(s + "T12:00:00").toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: s.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric",
+  });
+const stamp = (s) =>
+  new Date(s).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+const covers = [
+  "",
+  "dusk",
+  "forest",
+  "dunes",
+  "orbit",
+  "ocean",
+  "bloom",
+  "alpine",
+  "night",
+];
+let db,
+  p,
+  active,
+  view = "board",
+  q = "",
+  filter = "",
+  miniFilter = "",
+  collapsed = innerWidth < 1220,
+  projectsMenu = false,
+  pending = false,
+  editing,
+  dragId,
+  timeout,
+  queued;
+const widget = !!window.widget;
+document.body.classList.toggle("mini", widget);
+function remember() {
+  try {
+    localStorage.setItem(widget ? "mini" : "board", p?.id || "");
+  } catch {}
+}
+function receive(data, mine) {
+  if (data.error) {
+    pending = false;
+    toast(data.error);
+    return;
+  }
+  if (db && data.rev < db.rev) return;
+  if (!db) {
+    try {
+      active = localStorage.getItem(widget ? "mini" : "board");
+    } catch {}
+  }
+  db = data;
+  if (mine) {
+    pending = false;
+    if (editing?.kind === "project" && !editing.id) {
+      active = db.projects.at(-1)?.id;
+      reset();
+    }
+    modal.close();
+    editing = null;
+    toast("Saved");
+  }
+  let available = db.projects.filter((x) => !x.hidden);
+  p =
+    available.find((x) => x.id === active) ||
+    (widget ? available.find((x) => x.path) : null) ||
+    available[0];
+  active = p?.id;
+  remember();
+  render();
+  if (queued) {
+    let a = queued;
+    queued = null;
+    openBoard(a);
+  }
+}
+function reset() {
+  view = "board";
+  q = filter = miniFilter = "";
+  projectsMenu = false;
+}
+function selectProject(id) {
+  active = id;
+  reset();
+  receive(db, false);
+}
+function openBoard(a) {
+  if (!db) {
+    queued = a;
+    return;
+  }
+  if (modal.open) {
+    toast("Finish the open editor first");
+    return;
+  }
+  if (a.id) selectProject(a.id);
+  if (a.task) taskForm(a.task);
+  if (a.add) newTask();
+}
+function toast(text) {
+  let e = $("#toast");
+  (modal.open ? modal : document.body).append(e);
+  e.textContent = text;
+  e.className = "visible";
+  clearTimeout(timeout);
+  timeout = setTimeout(() => (e.className = ""), 3200);
+}
+function projectMark(x) {
+  return (
+    '<span class="mark" style="--c:' +
+    colors[x.color] +
+    '">' +
+    esc(x.name[0].toUpperCase()) +
+    "</span>"
+  );
+}
+function demo(x) {
+  return x.demo ? '<span class="demo">Demo</span>' : "";
+}
+function projects() {
+  return db.projects
+    .filter((x) => !x.hidden)
+    .map(
+      (x) =>
+        '<button data-act="project/' +
+        x.id +
+        '" class="project ' +
+        (p === x ? "sel" : "") +
+        '">' +
+        projectMark(x) +
+        '<span class="cut">' +
+        esc(x.name) +
+        "</span>" +
+        demo(x) +
+        "</button>",
+    )
+    .join("");
+}
+function summary(tasks) {
+  let done = tasks.filter((t) => t.status === "done").length;
+  return (
+    '<div class="summary"><div class="meter">' +
+    Object.keys(states)
+      .map(
+        (k) =>
+          '<i class="' +
+          k +
+          '" style="flex:' +
+          tasks.filter((t) => t.status === k).length +
+          '"></i>',
+      )
+      .join("") +
+    "</div><span>" +
+    done +
+    " of " +
+    tasks.length +
+    " done</span></div>"
+  );
+}
+function render() {
+  if (!db) return;
+  let tasks = p?.tasks.filter((t) => !t.archived) || [];
+  if (widget) {
+    renderMini(tasks);
+    return;
+  }
+  let old = $(".lanes"),
+    scroll = old?.scrollLeft || 0,
+    tops = Array.from(document.querySelectorAll(".pile,.list")).map(
+      (x) => x.scrollTop,
+    );
+  let focus = $("#search") === document.activeElement;
+  root.className = collapsed ? "reduced" : "";
+  root.innerHTML =
+    '<aside><div class="brand" data-drag><i class="logo"><b></b><b></b><b></b></i>Trellis</div>' +
+    '<div class="sidehead">Projects' +
+    small("create", "plus", "New project") +
+    "</div><nav>" +
+    projects() +
+    "</nav>" +
+    button("create", "plus", "Add project", "addproject") +
+    '<div class="foot">' +
+    button("widget", "widget", "Desktop widget") +
+    button("connect", "claude", "Claude Code") +
+    button("manage", "folder", "Manage projects") +
+    "</div></aside>" +
+    "<section><header data-drag>" +
+    small("sidebar", "sidebar", "Toggle sidebar") +
+    '<div class="crumb">' +
+    (p
+      ? projectMark(p) +
+        '<span class="cut">' +
+        esc(p.name) +
+        "</span>" +
+        demo(p)
+      : "Projects") +
+    '</div><div class="grow"></div>' +
+    '<label class="search">' +
+    icon("search") +
+    '<input id="search" autocomplete="off" placeholder="Search tasks" value="' +
+    esc(q) +
+    '"><kbd>⌘ K</kbd></label>' +
+    small("widget", "widget", "Show desktop widget") +
+    button("new", "plus", "New task", "primary") +
+    "</header>" +
+    (p
+      ? '<div class="heading"><div><h1>' +
+        esc(p.name) +
+        small("settings", "more", "Project settings") +
+        "</h1>" +
+        summary(tasks) +
+        "</div>" +
+        '<button data-act="connect" class="link">' +
+        icon("claude", 19) +
+        'Claude Code <span class="light ' +
+        (p.path && db.hook ? "connected" : "") +
+        '"></span>' +
+        (p.path && db.hook ? "Linked" : "Link project") +
+        "</button></div>" +
+        '<div class="tools">' +
+        [
+          ["board", "Board"],
+          ["date", "Roadmap"],
+          ["archive", "Archive"],
+        ]
+          .map(([k, t]) =>
+            button("view/" + k, k, t, view === k ? "tab current" : "tab"),
+          )
+          .join("") +
+        '<div class="grow"></div>' +
+        (p.source
+          ? '<span class="source" title="Local snapshot from docs/first-customer-checklist.md">' +
+            esc(p.source) +
+            " · Snapshot</span>"
+          : "") +
+        '<label class="filter">' +
+        icon("filter") +
+        '<select id="filter" aria-label="Filter tasks">' +
+        options(
+          {
+            "": "Filter",
+            high: "High priority",
+            future: "Planned ahead",
+            late: "Overdue",
+            ...Object.fromEntries(
+              [...new Set(p.tasks.map((t) => t.person).filter(Boolean))].map(
+                (x) => ["P" + x, x],
+              ),
+            ),
+            ...Object.fromEntries(
+              [...new Set(p.tasks.map((t) => t.tag).filter(Boolean))].map(
+                (x) => ["T" + x, x],
+              ),
+            ),
+          },
+          filter,
+        ) +
+        '</select></label></div><div id="content"></div>'
+      : '<div class="empty"><h1>Your projects</h1>' +
+        button("create", "plus", "Add a project", "primary") +
+        button("manage", "folder", "Archived projects") +
+        "</div>") +
+    "</section>";
+  if (p) paint();
+  if ($(".lanes")) $(".lanes").scrollLeft = scroll;
+  document
+    .querySelectorAll(".pile,.list")
+    .forEach((el, i) => (el.scrollTop = tops[i] || 0));
+  if (focus) $("#search").focus();
+}
+function options(obj, val) {
+  return Object.entries(obj)
+    .map(
+      ([v, t]) =>
+        '<option value="' +
+        esc(v) +
+        '" ' +
+        (v === val ? "selected" : "") +
+        ">" +
+        esc(t) +
+        "</option>",
+    )
+    .join("");
+}
+function matches(t) {
+  return (
+    t.archived === (view === "archive") &&
+    [t.title, t.reason, t.person, t.notes, t.tag, t.date, states[t.status]]
+      .join(" ")
+      .toLowerCase()
+      .includes(q.toLowerCase()) &&
+    (!filter ||
+      (filter === "high" && t.priority === "high") ||
+      (filter === "future" && t.date > today() && t.status !== "done") ||
+      (filter === "late" &&
+        t.date &&
+        t.date < today() &&
+        t.status !== "done") ||
+      filter === "P" + t.person ||
+      filter === "T" + t.tag)
+  );
+}
+function paint() {
+  const rows = p.tasks.filter(matches);
+  if (view === "board") {
+    $("#content").innerHTML =
+      '<div class="lanes">' +
+      Object.keys(states)
+        .map((k) => {
+          let arr = rows.filter((t) => t.status === k);
+          return (
+            '<article data-lane="' +
+            k +
+            '" class="' +
+            k +
+            '"><div class="laneheader">' +
+            icon(k, 17) +
+            states[k] +
+            '<span class="count">' +
+            arr.length +
+            "</span>" +
+            small("new/" + k, "plus", "Add to " + states[k]) +
+            '</div><div class="pile">' +
+            arr.map(card).join("") +
+            button("new/" + k, "plus", "Add task", "add") +
+            "</div></article>"
+          );
+        })
+        .join("") +
+      "</div>";
+    return;
+  }
+  let last = "",
+    out = "";
+  rows.sort((a, b) =>
+    view === "archive"
+      ? b.updated.localeCompare(a.updated)
+      : (a.date || "z").localeCompare(b.date || "z"),
+  );
+  for (let t of rows) {
+    let month = t.date
+      ? new Date(t.date + "T12:00:00").toLocaleDateString("en-US", {
+          month: "long",
+          year: "numeric",
+        })
+      : "Unscheduled";
+    if (month !== last && view === "date") out += "<h3>" + month + "</h3>";
+    last = month;
+    out +=
+      '<button class="row ' +
+      t.status +
+      '" data-act="task/' +
+      t.id +
+      '"><span class="when">' +
+      (t.date ? fmt(t.date) : "No date") +
+      '</span><strong class="cut">' +
+      esc(t.title) +
+      '</strong><span class="cut">' +
+      esc(t.person || t.tag) +
+      '</span><span class="state">' +
+      icon(t.status) +
+      states[t.status] +
+      "</span></button>";
+  }
+  $("#content").innerHTML =
+    '<div class="list">' +
+    (out ||
+      '<div class="empty">' +
+        (view === "archive" ? "No archived tasks" : "No matching tasks") +
+        "</div>") +
+    "</div>";
+}
+const palette = {
+  Design: 0,
+  Mobile: 1,
+  API: 2,
+  Content: 3,
+  Web: 4,
+  Brand: 5,
+  Legal: 0,
+  Deployment: 3,
+  Vendors: 2,
+  Product: 1,
+};
+function card(t) {
+  let tag = t.tag
+    ? '<span class="tag" style="--tag:' +
+      colors[palette[t.tag] ?? t.tag.length % 6] +
+      '">' +
+      esc(t.tag) +
+      "</span>"
+    : "";
+  let priority =
+    t.priority === "high"
+      ? '<span title="High priority" class="hot">' +
+        icon("flag", 14) +
+        "</span>"
+      : t.priority === "low"
+        ? '<span class="quiet">Low</span>'
+        : "";
+  let meta =
+    (t.date
+      ? '<span class="' +
+        (t.date < today() && t.status !== "done" ? "hot" : "") +
+        '">' +
+        icon("date", 13) +
+        fmt(t.date) +
+        "</span>"
+      : "") +
+    (t.notes ? icon("note", 14) : "") +
+    (t.person
+      ? '<span class="person"><b>' +
+        esc(t.person[0]) +
+        '</b><span class="cut">' +
+        esc(t.person) +
+        "</span></span>"
+      : "");
+  return (
+    '<button class="card" draggable="true" data-act="task/' +
+    t.id +
+    '">' +
+    (covers.includes(t.cover) && t.cover
+      ? '<img alt="" draggable="false" src="' + t.cover + '.jpg">'
+      : "") +
+    '<div class="pad">' +
+    (tag || priority
+      ? '<div class="tagrow">' + tag + priority + "</div>"
+      : "") +
+    '<strong dir="auto">' +
+    esc(t.title) +
+    "</strong>" +
+    (t.reason ? '<p dir="auto">' + esc(t.reason) + "</p>" : "") +
+    (meta ? '<div class="meta">' + meta + "</div>" : "") +
+    "</div></button>"
+  );
+}
+function renderMini(tasks) {
+  if (!p) {
+    root.innerHTML =
+      '<div class="grip" data-drag><i></i></div>' +
+      button("open", "open", "Open Trellis") +
+      button("hide", "close", "Hide widget");
+    return;
+  }
+  const order = ["progress", "blocked", "waiting", "staging", "todo", "done"];
+  let rows = tasks
+    .filter((t) => !miniFilter || miniFilter === t.status)
+    .sort(
+      (a, b) =>
+        order.indexOf(a.status) - order.indexOf(b.status) ||
+        (a.date || "z").localeCompare(b.date || "z"),
+    );
+  root.innerHTML =
+    '<div class="grip" data-drag><i></i></div><div class="minihead" data-drag><button class="switch" data-act="switch">' +
+    projectMark(p) +
+    '<b class="cut">' +
+    esc(p.name) +
+    "</b>" +
+    icon("down", 15) +
+    '</button><div class="grow"></div>' +
+    button(
+      "pin",
+      "pin",
+      "",
+      window.pinned ? "square lit" : "square",
+      window.pinned ? "Unpin from top" : "Keep on top",
+    ) +
+    small("open", "open", "Open project") +
+    small("hide", "close", "Hide widget") +
+    "</div>" +
+    (projectsMenu ? '<nav class="chooser">' + projects() + "</nav>" : "") +
+    summary(tasks) +
+    '<div class="strip">' +
+    Object.keys(states)
+      .map(
+        (k) =>
+          '<button title="' +
+          states[k] +
+          '" class="' +
+          k +
+          (miniFilter === k ? " chosen" : "") +
+          '" data-act="mini/' +
+          k +
+          '">' +
+          icon(k, 15) +
+          tasks.filter((t) => t.status === k).length +
+          "</button>",
+      )
+      .join("") +
+    "</div>" +
+    '<div class="minititle">' +
+    (miniFilter ? states[miniFilter] : "All tasks") +
+    (miniFilter ? button("mini", "", "Show all") : "") +
+    '</div><div class="minilist">' +
+    (rows
+      .map(
+        (t) =>
+          '<button class="minirow ' +
+          t.status +
+          '" data-act="task/' +
+          t.id +
+          '">' +
+          icon(t.status, 17) +
+          '<div><strong class="cut">' +
+          esc(t.title) +
+          '</strong><span class="cut">' +
+          esc(
+            [t.person, t.reason || states[t.status]]
+              .filter(Boolean)
+              .join(" · "),
+          ) +
+          "</span></div>" +
+          (t.date ? "<small>" + fmt(t.date) + "</small>" : "") +
+          "</button>",
+      )
+      .join("") || '<div class="empty">No tasks here yet</div>') +
+    "</div>" +
+    button("new", "plus", "New task", "miniadd");
+}
+function dialog(title, content, foot = "", kind = "") {
+  if (modal.contains($("#toast"))) document.body.append($("#toast"));
+  modal.innerHTML =
+    '<form class="' +
+    kind +
+    '"><div class="dialoghead"><h2>' +
+    esc(title) +
+    "</h2>" +
+    small("cancel", "close", "Close") +
+    '</div><div class="body">' +
+    content +
+    "</div>" +
+    (foot ? "<footer>" + foot + "</footer>" : "") +
+    "</form>";
+  if (!modal.open) modal.showModal();
+}
+const field = (label, key, value = "", max = 100, extra = "") =>
+  "<label>" +
+  label +
+  '<input autocomplete="off" name="' +
+  key +
+  '" maxlength="' +
+  max +
+  '" value="' +
+  esc(value) +
+  '" ' +
+  extra +
+  "></label>";
+const dropdown = (label, key, obj, v) =>
+  "<label>" +
+  label +
+  '<select name="' +
+  key +
+  '">' +
+  options(obj, v) +
+  "</select></label>";
+const submit = (t) =>
+  button("cancel", "", "Cancel") +
+  '<button class="primary" type="submit">' +
+  t +
+  "</button>";
+function newTask(status = "todo") {
+  if (!modal.open) {
+    if (p) taskForm(null, status);
+    else projectForm();
+  }
+}
+function taskForm(id, status) {
+  const t = id
+    ? p.tasks.find((x) => x.id === id)
+    : { status: status || "todo", cover: "", priority: "normal", history: [] };
+  if (!t) return;
+  editing = { kind: "task", t, project: p.id };
+  const history = t.history
+    .map(
+      (h) =>
+        '<li><span class="' +
+        h.status +
+        '">' +
+        icon(h.status, 14) +
+        "</span><div>" +
+        esc(h.action) +
+        " · " +
+        states[h.status] +
+        (h.person ? " · " + esc(h.person) : "") +
+        "<small>" +
+        stamp(h.at) +
+        " · " +
+        esc(h.by) +
+        "</small>" +
+        (h.reason ? "<p>" + esc(h.reason) + "</p>" : "") +
+        "</div></li>",
+    )
+    .join("");
+  dialog(
+    (id ? "Edit task" : "New task") + "  /  " + p.name,
+    field(
+      "Task",
+      "title",
+      t.title,
+      220,
+      'required placeholder="What needs to happen?"',
+    ) +
+      '<div class="pair">' +
+      dropdown("Status", "status", states, status || t.status) +
+      dropdown(
+        "Priority",
+        "priority",
+        { normal: "Normal", high: "High", low: "Low" },
+        t.priority,
+      ) +
+      "</div>" +
+      '<div class="pair">' +
+      field(
+        '<span id="who">Owner</span>',
+        "person",
+        t.person,
+        100,
+        'placeholder="Name"',
+      ) +
+      field("Label", "tag", t.tag, 40, 'placeholder="Design, API…"') +
+      "</div>" +
+      field(
+        '<span id="why">Reason</span>',
+        "reason",
+        t.reason,
+        600,
+        'placeholder="Why is this in its current state?"',
+      ) +
+      '<div class="target">' +
+      field(
+        "Target date",
+        "date",
+        t.date,
+        10,
+        'type="date" min="0001-01-01" max="9999-12-31"',
+      ) +
+      button("year", "", "Next year", "secondary") +
+      button("clear", "", "Clear") +
+      "</div>" +
+      '<label>Notes<textarea name="notes" rows="4" maxlength="30000" placeholder="Context, acceptance criteria, links and decisions…">' +
+      esc(t.notes) +
+      "</textarea></label>" +
+      '<label>Cover</label><div class="covers">' +
+      covers
+        .map(
+          (c) =>
+            '<label title="' +
+            (c || "No cover") +
+            '"><input type="radio" name="cover" value="' +
+            c +
+            '" ' +
+            (c === t.cover ? "checked" : "") +
+            ">" +
+            (c
+              ? '<img alt="' + c + '" src="' + c + '.jpg">'
+              : icon("blocked")) +
+            "</label>",
+        )
+        .join("") +
+      "</div>" +
+      (history
+        ? "<details><summary>History · " +
+          t.history.length +
+          "</summary><ul>" +
+          history +
+          "</ul></details>"
+        : ""),
+    (id
+      ? button("archive", "archive", t.archived ? "Restore" : "Archive")
+      : "") +
+      '<div class="grow"></div>' +
+      submit(id ? "Save changes" : "Create task"),
+    "taskform",
+  );
+  updateStatus();
+  modal
+    .querySelector(
+      '[name="' +
+        (status && id
+          ? status === "waiting"
+            ? "person"
+            : "reason"
+          : "title") +
+        '"]',
+    )
+    .focus();
+}
+function updateStatus() {
+  const f = modal.querySelector("form").elements,
+    s = f.status.value,
+    wait = s === "waiting",
+    why = wait || s === "blocked",
+    t = editing.t;
+  $("#who").textContent = wait ? "Waiting for *" : "Owner";
+  $("#why").textContent = why ? "Reason *" : "Status reason";
+  f.person.required = wait;
+  f.reason.required = why;
+  if (t.id && t.status !== s) {
+    if (f.reason.value === t.reason) f.reason.value = "";
+    if (f.person.value === t.person && t.status === "waiting")
+      f.person.value = "";
+  }
+}
+function projectForm(x) {
+  editing = { kind: "project", id: x?.id, rev: db.rev };
+  dialog(
+    x ? "Project settings" : "New project",
+    field("Project name", "name", x?.name, 60, "required") +
+      '<label>Project color</label><div class="colors">' +
+      colors
+        .map(
+          (c, i) =>
+            '<label style="background:' +
+            c +
+            '"><input type="radio" name="color" value="' +
+            i +
+            '" ' +
+            (i === (x?.color ?? db.projects.length % 6) ? "checked" : "") +
+            "></label>",
+        )
+        .join("") +
+      "</div>" +
+      field(
+        "Claude Code folder",
+        "path",
+        x?.path,
+        4096,
+        'readonly placeholder="No folder linked"',
+      ) +
+      '<div class="flex">' +
+      button("folder", "folder", "Choose folder", "secondary") +
+      button("unlink", "", "Unlink") +
+      "</div>" +
+      "<p>Sessions in this folder and its subfolders use this board when the Claude Code connection is on. The most specific folder wins. Leave blank for a private, app-only project.</p>" +
+      (x?.demo
+        ? "<p>This board contains examples. Use a new project for your own work.</p>"
+        : ""),
+    (x
+      ? button(
+          "hideProject",
+          "archive",
+          x.hidden ? "Restore project" : "Archive project",
+        )
+      : "") +
+      '<div class="grow"></div>' +
+      submit(x ? "Save" : "Add project"),
+  );
+  modal.querySelector("[name=name]").focus();
+}
+function picked(path, name) {
+  let f = modal.querySelector("form").elements;
+  f.path.value = path;
+  if (!f.name.value) f.name.value = name;
+}
+function connection() {
+  editing = null;
+  dialog(
+    "Claude Code",
+    '<div class="info"><h3>' +
+      icon("claude", 23) +
+      (db.hook ? "Session hook enabled" : "Session hook off") +
+      "</h3><p>When a Claude Code session starts or resumes in a linked folder, Trellis adds that project’s task titles, dates, people, statuses and short reasons to Claude’s context. Archived tasks are excluded. Claude can read notes and update the board using the local command.</p>" +
+      "<p>The switch below changes SessionStart in ~/.claude/settings.json for this Mac. Unlinked folders return no context. Keep sensitive information out of linked boards.</p>" +
+      (p
+        ? "<h3>" +
+          esc(p.name) +
+          "</h3><p>" +
+          esc(p.path || "No project folder linked") +
+          "</p>" +
+          button("settings", "folder", "Edit project link", "secondary")
+        : "") +
+      "<h3>Try in Claude Code</h3><blockquote>Show my Trellis board. What is waiting for someone, and what is planned for next year?</blockquote>" +
+      button("copy", "copy", "Copy refresh command", "secondary") +
+      "</div>",
+    button("cancel", "", "Close") +
+      button(
+        "toggleHook",
+        "claude",
+        db.hook ? "Disable hook" : "Enable hook",
+        "primary",
+      ),
+  );
+}
+function manage() {
+  editing = null;
+  dialog(
+    "Manage projects",
+    '<div class="manage">' +
+      db.projects
+        .map(
+          (x) =>
+            '<button data-act="edit/' +
+            x.id +
+            '">' +
+            projectMark(x) +
+            '<span class="cut">' +
+            esc(x.name) +
+            "</span>" +
+            (x.hidden ? "Archived" : "") +
+            icon("edit") +
+            "</button>",
+        )
+        .join("") +
+      "</div><p>Archiving a project hides it from the widget and stops its Claude handoff. You can restore it here.</p>",
+    button("files", "folder", "Show local data") +
+      '<div class="grow"></div>' +
+      button("create", "plus", "New project", "primary"),
+  );
+}
+function commit(op, data) {
+  if (pending) return;
+  pending = true;
+  send(op, data);
+}
+function saveTask(task, project = p.id) {
+  commit("save", { project, task });
+}
+modal.onsubmit = (e) => {
+  e.preventDefault();
+  let data = Object.fromEntries(new FormData(e.target));
+  if (editing.kind === "project") {
+    commit("project", {
+      ...data,
+      id: editing.id || "",
+      rev: editing.rev,
+      hidden: !!db.projects.find((x) => x.id === editing.id)?.hidden,
+    });
+  } else {
+    let t = editing.t;
+    saveTask(
+      { ...data, id: t.id || "", version: t.version || 0 },
+      editing.project,
+    );
+  }
+};
+modal.oncancel = (e) => {
+  if (pending) e.preventDefault();
+};
+document.addEventListener("click", (e) => {
+  let target = e.target.closest("[data-act]");
+  if (!target || pending) return;
+  let [a, id] = target.dataset.act.split("/");
+  if (widget && ["open", "new", "task"].includes(a)) {
+    send("open", { id: p?.id || "", task: id || "", add: a === "new" });
+    return;
+  }
+  switch (a) {
+    case "widget":
+      send("showWidget");
+      break;
+    case "hide":
+    case "pin":
+    case "folder":
+    case "files":
+      send(a);
+      break;
+    case "mini":
+      miniFilter = miniFilter === id ? "" : id || "";
+      projectsMenu = false;
+      render();
+      break;
+    case "switch":
+      projectsMenu = !projectsMenu;
+      render();
+      break;
+    case "project":
+      selectProject(id);
+      break;
+    case "sidebar":
+      collapsed = !collapsed;
+      render();
+      break;
+    case "view":
+      view = id;
+      render();
+      break;
+    case "manage":
+      manage();
+      break;
+    case "connect":
+      connection();
+      break;
+    case "toggleHook":
+      commit("connection", { enabled: !db.hook });
+      break;
+    case "copy":
+      send("copy", {
+        text: "~/Applications/Trellis.app/Contents/Resources/trellis list",
+      });
+      toast("Command copied");
+      break;
+    case "settings":
+      projectForm(p);
+      break;
+    case "create":
+      projectForm();
+      break;
+    case "edit":
+      projectForm(db.projects.find((x) => x.id === id));
+      break;
+    case "unlink":
+      modal.querySelector("[name=path]").value = "";
+      break;
+    case "hideProject": {
+      let x = db.projects.find((x) => x.id === editing.id);
+      commit("project", {
+        id: x.id,
+        path: x.path,
+        name: x.name,
+        color: x.color,
+        hidden: !x.hidden,
+        rev: editing.rev,
+      });
+      break;
+    }
+    case "new":
+      newTask(id);
+      break;
+    case "task":
+      taskForm(id);
+      break;
+    case "cancel":
+      modal.close();
+      break;
+    case "archive": {
+      let t = editing.t;
+      saveTask(
+        { id: t.id, version: t.version, archived: !t.archived },
+        editing.project,
+      );
+      break;
+    }
+    case "year":
+    case "clear":
+      modal.querySelector("[name=date]").value =
+        a === "year" ? new Date().getFullYear() + 1 + "-01-01" : "";
+      break;
+  }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "filter") {
+    filter = e.target.value;
+    paint();
+  }
+  if (e.target.name === "status") updateStatus();
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "search" && p) {
+    q = e.target.value;
+    paint();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey && e.key === "k" && !modal.open && !widget) {
+    e.preventDefault();
+    $("#search")?.select();
+  }
+  if (e.metaKey && e.key === "Enter" && modal.open && editing)
+    modal.querySelector("form").requestSubmit();
+  if (e.key === "Escape" && !modal.open) {
+    if (widget) {
+      projectsMenu = false;
+      render();
+    } else {
+      q = filter = "";
+      render();
+    }
+  }
+});
+document.addEventListener("mousedown", (e) => {
+  if (
+    e.button === 0 &&
+    e.target.closest("[data-drag]") &&
+    !e.target.closest("button,input,label")
+  )
+    send("drag");
+});
+document.addEventListener("dragstart", (e) => {
+  let el = e.target.closest(".card");
+  if (!el) return;
+  dragId = el.dataset.act.split("/")[1];
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragId);
+  el.classList.add("dragging");
+});
+function unhighlight() {
+  document
+    .querySelectorAll(".over,.dragging")
+    .forEach((el) => el.classList.remove("over", "dragging"));
+  dragId = null;
+}
+document.addEventListener("dragend", unhighlight);
+document.addEventListener("dragover", (e) => {
+  const lane = e.target.closest("[data-lane]");
+  if (!lane || !dragId) return;
+  e.preventDefault();
+  document.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+  lane.classList.add("over");
+  const box = $(".lanes"),
+    r = box.getBoundingClientRect();
+  if (e.clientX > r.right - 34) box.scrollLeft += 18;
+  else if (e.clientX < r.left + 34) box.scrollLeft -= 18;
+});
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  let status = e.target.closest("[data-lane]")?.dataset.lane;
+  const t = p.tasks.find((x) => x.id === dragId);
+  unhighlight();
+  if (!t || !status || status === t.status) return;
+  if (["blocked", "waiting"].includes(status)) taskForm(t.id, status);
+  else
+    saveTask({
+      id: t.id,
+      version: t.version,
+      status,
+      person: t.status === "waiting" ? "" : t.person,
+    });
+});

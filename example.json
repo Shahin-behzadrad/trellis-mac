@@ -1,0 +1,126 @@
+[
+  {
+    "priority": "normal",
+    "status": "todo",
+    "title": "Design the trip journal",
+    "reason": "Explore a magazine layout for photos and field notes.",
+    "tag": "Design",
+    "cover": "dusk",
+    "days": 7
+  },
+  {
+    "priority": "normal",
+    "status": "todo",
+    "title": "Add offline maps",
+    "reason": "Cache the last visited region for flights.",
+    "tag": "Mobile",
+    "days": 15
+  },
+  {
+    "priority": "normal",
+    "status": "todo",
+    "title": "Build a year in review",
+    "reason": "Collect favorite journeys into a printable album.",
+    "tag": "Ideas",
+    "cover": "alpine",
+    "days": 365
+  },
+  {
+    "priority": "high",
+    "status": "progress",
+    "title": "Rework the photo picker",
+    "reason": "Keep the original order when importing a batch.",
+    "tag": "Mobile",
+    "days": 2
+  },
+  {
+    "priority": "normal",
+    "status": "progress",
+    "title": "Trail discovery page",
+    "reason": "Try a full-width map and a compact list.",
+    "tag": "Design",
+    "cover": "forest",
+    "days": 3
+  },
+  {
+    "priority": "normal",
+    "status": "progress",
+    "title": "Sync saved routes",
+    "reason": "Resolve edits made on two devices.",
+    "tag": "API",
+    "days": 5
+  },
+  {
+    "priority": "high",
+    "status": "waiting",
+    "title": "Approve launch copy",
+    "reason": "Waiting for feedback on the headline and app description.",
+    "person": "Alex",
+    "tag": "Content",
+    "days": 1
+  },
+  {
+    "priority": "normal",
+    "status": "waiting",
+    "title": "Choose a cover series",
+    "reason": "Select three photos for the new collections.",
+    "person": "Mina",
+    "tag": "Design",
+    "cover": "ocean",
+    "days": 4
+  },
+  {
+    "priority": "normal",
+    "status": "staging",
+    "title": "Share trips by link",
+    "reason": "Check private links in a signed-out browser.",
+    "tag": "Web",
+    "cover": "orbit",
+    "days": 1
+  },
+  {
+    "priority": "normal",
+    "status": "staging",
+    "title": "Update sign-in flow",
+    "reason": "Test the email link on a second device.",
+    "tag": "Mobile",
+    "days": 2
+  },
+  {
+    "priority": "normal",
+    "status": "done",
+    "title": "Finalize the app icon",
+    "reason": "Exported all sizes for release.",
+    "tag": "Brand"
+  },
+  {
+    "priority": "normal",
+    "status": "done",
+    "title": "Publish the sample journal",
+    "reason": "The public preview is live.",
+    "tag": "Content",
+    "cover": "dunes"
+  },
+  {
+    "priority": "normal",
+    "status": "done",
+    "title": "Fix duplicate imports",
+    "reason": "Verified on a library of 500 photos.",
+    "tag": "Mobile"
+  },
+  {
+    "priority": "high",
+    "status": "blocked",
+    "title": "Enable cloud backups",
+    "reason": "The storage account still needs write access.",
+    "tag": "API",
+    "days": 3
+  },
+  {
+    "priority": "normal",
+    "status": "blocked",
+    "title": "Submit the beta build",
+    "reason": "Renew the signing certificate first.",
+    "tag": "Release"
+  }
+]

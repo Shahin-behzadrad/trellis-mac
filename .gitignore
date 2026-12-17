@@ -1,0 +1,12 @@
+.DS_Store
+*.app/
+*.zip
+build/
+__pycache__/
+.ruff_cache/
+*.pyc
+boards.json
+previous.json
+settings*.json
+backups/
+.env*
