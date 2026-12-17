@@ -265,8 +265,8 @@ function projects() {
 function laneStates() {
   if (!p?.github) return states;
   return Object.fromEntries(
-    Object.keys(p.github.options)
-      .filter((k) => states[k])
+    (p.github.statusOrder ?? Object.keys(states))
+      .filter((k) => states[k] && Object.hasOwn(p.github.options, k))
       .map((k) => [k, states[k]]),
   );
 }
@@ -403,8 +403,11 @@ function render() {
   }
   let old = $(".lanes"),
     scroll = old?.scrollLeft || 0,
-    tops = Array.from(document.querySelectorAll(".pile,.list")).map(
-      (x) => x.scrollTop,
+    tops = new Map(
+      Array.from(document.querySelectorAll(".pile,.list"), (el) => [
+        el.closest("[data-lane]")?.dataset.lane ?? "list",
+        el.scrollTop,
+      ]),
     );
   let focus = $("#search") === document.activeElement;
   root.className = collapsed ? "reduced" : "";
@@ -516,7 +519,10 @@ function render() {
   if ($(".lanes")) $(".lanes").scrollLeft = scroll;
   document
     .querySelectorAll(".pile,.list")
-    .forEach((el, i) => (el.scrollTop = tops[i] || 0));
+    .forEach((el) => {
+      const key = el.closest("[data-lane]")?.dataset.lane ?? "list";
+      el.scrollTop = tops.get(key) ?? 0;
+    });
   if (focus) $("#search").focus();
 }
 function options(obj, val) {

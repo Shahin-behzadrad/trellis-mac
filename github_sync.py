@@ -183,6 +183,8 @@ def fetch(ident, retries=2):
         public=project["public"],
         field=field["id"],
         options=opts,
+        # Keep GitHub's option sequence across Swift and WebKit dictionary conversions.
+        statusOrder=list(opts),
         writable=project["viewerCanUpdate"],
     ), rows
 

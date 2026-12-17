@@ -140,7 +140,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
   }
   func read() { run(["op": "read"], nil) }
-  func run(_ msg: [String: Any], _ sender: WKWebView?) {
+  func run(_ msg: [String: Any], _ sender: WKWebView?, only target: WKWebView? = nil) {
     let op = msg["op"] as? String ?? "read"
     let network = op == "sync" || op == "link"
     if network { syncing = true }
@@ -184,7 +184,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             self.nextSync = Date.distantPast
           }
         }
-        for v in [self.main!, self.mini!]
+        for v in target.map({ [$0] }) ?? [self.main!, self.mini!]
         where sender == nil || v === sender || answer["error"] == nil {
           self.call(
             v, "if(window.receive) receive(data,mine)", ["data": answer, "mine": sender === v])
@@ -257,7 +257,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     if !popover.isShown {
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       popover.contentViewController?.view.window?.makeKey()
-      read()
+      run(["op": "read"], nil, only: mini)
     }
   }
   @objc func hideMini() { if popover.isShown { popover.performClose(nil) } }

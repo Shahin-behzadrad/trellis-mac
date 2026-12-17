@@ -1,3 +1,5 @@
+[![Download Trellis for macOS](https://img.shields.io/badge/Download-macOS-2ea44f?logo=apple&logoColor=white)](https://github.com/Shahin-behzadrad/trellis-mac/releases/tag/v1.3.0)
+
 # Trellis for Mac
 
 Trellis brings project boards to the Mac desktop and menu bar. Keep your plans local or connect a board to GitHub Projects. Link a folder to give Claude Code a project-specific summary at the start of each session. You and Claude can update the same cards and attach files.
@@ -105,6 +107,7 @@ The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews ser
 /usr/bin/python3 tests/test_trellis.py
 /usr/bin/python3 tests/test_github.py
 ./tests/widget.sh
+xcrun swift tests/ColumnOrder.swift
 ./build.sh build/Trellis.app
 ```
 
