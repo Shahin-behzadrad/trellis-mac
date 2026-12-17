@@ -108,6 +108,38 @@ class TrellisTest(unittest.TestCase):
             list(tasks.map(lambda i: self.call("add", "Task " + str(i)), range(12)))
         self.assertEqual(len(self.call("list")), 12)
 
+    def test_attachments(self):
+        image = self.repo / "my screenshot.png"
+        document = self.repo / "case notes.txt"
+        image.write_bytes((TOOL.parent / "icon.png").read_bytes())
+        document.write_text("test data")
+        card = self.call("add", "Design", "--attach", str(image))
+        result = self.call("attach", card["id"], document.name, image.name)
+        self.assertEqual(len(result["attachments"]), 3)
+        copies = [Path(x["path"]) for x in result["attachments"]]
+        self.assertEqual(len(set(copies)), 3)
+        self.assertEqual(copies[0].read_bytes(), image.read_bytes())
+        image.unlink()
+        document.write_text("edited")
+        self.assertEqual(copies[1].read_text(), "test data")
+        self.assertNotIn(document.name, self.hook(self.repo))
+        self.assertNotIn("test data", self.hook(self.repo))
+        self.call("attach", card["id"], document.name, "missing.pdf", fail=True)
+        self.call("attach", card["id"], str(self.repo), fail=True)
+        self.assertEqual(len(self.call("show", card["id"])["attachments"]), 3)
+        after = self.call("detach", card["id"], result["attachments"][0]["id"])
+        self.assertEqual(len(after["attachments"]), 2)
+        self.assertTrue(copies[0].exists())
+        self.assertTrue(document.is_file())
+        self.call("update", card["id"], "--status", "staging")
+        self.assertEqual(len(self.call("show", card["id"])["attachments"]), 2)
+        other = self.repo / "child"
+        other.mkdir()
+        self.ui(op="project", path=str(other), name="Other")
+        self.repo = other
+        self.call("show", card["id"], fail=True)
+        self.call("attach", card["id"], str(document), fail=True)
+
     def test_example(self):
         demo = self.ui(op="read")["projects"][0]
         self.assertTrue(demo["demo"])

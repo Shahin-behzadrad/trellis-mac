@@ -16,6 +16,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 {
   var board: NSWindow!, panel: Panel!, main: WKWebView!, mini: WKWebView!, item: NSStatusItem!
   var last: Date?, settingsStamp: Date?, timer: Timer?, down: NSEvent?
+  let attachments = Attachments()
   let queue = DispatchQueue(label: "trellis.store")
   var pinned: Bool { defaults.bool(forKey: "pinned") }
   func applicationDidFinishLaunching(_ note: Notification) {
@@ -57,6 +58,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       self?.down = e
       return e
     }
+    _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+      if let self, self.attachments.active, e.window === self.board,
+        e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+        e.charactersIgnoringModifiers?.lowercased() == "v", self.attachments.paste()
+      {
+        return nil
+      }
+      return e
+    }
     timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
       guard let s = self else { return }
       let stamp = s.modified(file)
@@ -83,7 +93,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       WKUserScript(
         source: "window.widget=\(widget);window.pinned=\(pinned);", injectionTime: .atDocumentStart,
         forMainFrameOnly: true))
-    let view = WKWebView(frame: .zero, configuration: config)
+    let view = FileWebView(frame: .zero, configuration: config)
+    view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
     view.underPageBackgroundColor = .clear
     view.navigationDelegate = self
     let page = base.appendingPathComponent("ui/index.html")
@@ -142,7 +153,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       let v = message.webView, message.frameInfo.isMainFrame
     else { return }
     switch op {
-    case "save", "project", "connection": run(a, v)
+    case "save":
+      if let request = attachments.resolve(a) {
+        run(request, v)
+      } else {
+        call(v, "receive({error:'Please select the files again.'},true)")
+      }
+    case "beginFiles": if v === main { attachments.begin(a, app: self) }
+    case "endFiles": attachments.clear()
+    case "chooseFiles": attachments.choose()
+    case "pasteFiles":
+      if !attachments.paste() { attachments.alert("Copy a screenshot or file first.") }
+    case "preview", "reveal":
+      if let id = a["id"] as? String { attachments.show(id, reveal: op == "reveal") }
+    case "project", "connection": run(a, v)
     case "showWidget": showMini()
     case "hide": hideMini()
     case "pin":
@@ -192,6 +216,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     showMain()
     call(main, "newTask()")
   }
+  func applicationWillTerminate(_ notification: Notification) { attachments.clear() }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     showMain()

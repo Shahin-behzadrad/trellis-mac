@@ -1009,3 +1009,76 @@ blockquote {
     transition: none !important;
   }
 }
+.attachments {
+  border: 1px dashed #c6bbff42;
+  background: #c6bbff06;
+  border-radius: 11px;
+  padding: 4px 7px;
+}
+.filetools,
+.fileitem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.filetools button,
+.fileitem button {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 8px;
+  gap: 6px;
+}
+.filetools span {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--sub);
+  padding-right: 7px;
+}
+#filelist {
+  max-height: 171px;
+  overflow: auto;
+}
+.fileitem {
+  border-top: 1px solid var(--line);
+  min-height: 56px;
+}
+.fileitem .filepreview {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  text-align: left;
+  color: var(--text);
+}
+.filepreview img {
+  height: 39px;
+  width: 58px;
+  object-fit: cover;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+.filepreview div {
+  min-width: 0;
+}
+.filepreview strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 550;
+}
+.filepreview small {
+  font-size: 11px;
+  display: block;
+  margin-top: 3px;
+  color: var(--sub);
+}
+.fileitem .square {
+  color: var(--sub);
+}
+.removed .filepreview {
+  opacity: 0.6;
+}
+.removed strong {
+  text-decoration: line-through;
+}
+.paper {
+  color: var(--accent);
+}

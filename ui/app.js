@@ -19,6 +19,8 @@ const colors = [
   "#d4db8b",
 ];
 const icons = {
+  clip: "M8 12.5 15 5.5a3 3 0 1 1 4.24 4.24l-9.2 9.2a5 5 0 0 1-7.07-7.07l9.1-9.1M6.5 14l9.3-9.3M7 13.5a1.5 1.5 0 0 0 2.12 2.12l7.2-7.2",
+  paste: "M8 5H5v16h14V5h-3M8 3h8v4H8zM9 13h6m-3-3v6",
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M6 18L18 6",
   down: "m6 9 6 6 6-6",
@@ -391,7 +393,16 @@ function options(obj, val) {
 function matches(t) {
   return (
     t.archived === (view === "archive") &&
-    [t.title, t.reason, t.person, t.notes, t.tag, t.date, states[t.status]]
+    [
+      t.title,
+      t.reason,
+      t.person,
+      t.notes,
+      t.tag,
+      t.date,
+      states[t.status],
+      ...(t.attachments || []).map((f) => f.name),
+    ]
       .join(" ")
       .toLowerCase()
       .includes(q.toLowerCase()) &&
@@ -514,6 +525,12 @@ function card(t) {
         "</span>"
       : "") +
     (t.notes ? icon("note", 14) : "") +
+    (t.attachments?.length
+      ? '<span class="paper">' +
+        icon("clip", 14) +
+        t.attachments.length +
+        "</span>"
+      : "") +
     (t.person
       ? '<span class="person"><b>' +
         esc(t.person[0]) +
@@ -616,6 +633,7 @@ function renderMini(tasks) {
               .join(" · "),
           ) +
           "</span></div>" +
+          (t.attachments?.length ? icon("clip", 14) : "") +
           (t.date ? "<small>" + fmt(t.date) + "</small>" : "") +
           "</button>",
       )
@@ -675,7 +693,16 @@ function taskForm(id, status) {
     ? p.tasks.find((x) => x.id === id)
     : { status: status || "todo", cover: "", priority: "normal", history: [] };
   if (!t) return;
-  editing = { kind: "task", t, project: p.id };
+  editing = {
+    kind: "task",
+    t,
+    project: p.id,
+    session: crypto.randomUUID(),
+    files: [...(t.attachments || [])],
+    uploads: [],
+    detach: [],
+    images: {},
+  };
   const history = t.history
     .map(
       (h) =>
@@ -685,6 +712,8 @@ function taskForm(id, status) {
         icon(h.status, 14) +
         "</span><div>" +
         esc(h.action) +
+        (h.filesAdded ? " · " + h.filesAdded + " attached" : "") +
+        (h.filesRemoved ? " · " + h.filesRemoved + " detached" : "") +
         " · " +
         states[h.status] +
         (h.person ? " · " + esc(h.person) : "") +
@@ -706,6 +735,10 @@ function taskForm(id, status) {
       220,
       'required placeholder="What needs to happen?"',
     ) +
+      '<div class="attachments"><div class="filetools">' +
+      button("chooseFiles", "clip", "Attach files") +
+      button("pasteFiles", "paste", "Paste") +
+      '<span>Drop files here or ⌘ V</span></div><div id="filelist"></div></div>' +
       '<div class="pair">' +
       dropdown("Status", "status", states, status || t.status) +
       dropdown(
@@ -778,6 +811,13 @@ function taskForm(id, status) {
       submit(id ? "Save changes" : "Create task"),
     "taskform",
   );
+  drawFiles();
+  send("beginFiles", {
+    session: editing.session,
+    task: t.id || "",
+    project: editing.project,
+    files: editing.files,
+  });
   updateStatus();
   modal
     .querySelector(
@@ -791,6 +831,74 @@ function taskForm(id, status) {
     )
     .focus();
 }
+function formatBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+function drawFiles() {
+  const list = $("#filelist");
+  if (!list || editing?.kind !== "task") return;
+  list.innerHTML = editing.files
+    .map((f) => {
+      const removed = editing.detach.includes(f.id);
+      const preview = editing.images[f.id]
+        ? '<img alt="" src="data:image/png;base64,' +
+          editing.images[f.id] +
+          '">'
+        : icon("note", 20);
+      return (
+        '<div class="fileitem ' +
+        (removed ? "removed" : "") +
+        '"><button type="button" class="filepreview" title="Quick Look" data-act="preview/' +
+        esc(f.id) +
+        '">' +
+        preview +
+        '<div><strong class="cut" dir="auto">' +
+        esc(f.name) +
+        "</strong><small>" +
+        formatBytes(f.bytes) +
+        (removed
+          ? " · Detached on save"
+          : editing.uploads.includes(f.id)
+            ? " · Added on save"
+            : " · Quick Look") +
+        "</small></div></button>" +
+        small("reveal/" + esc(f.id), "folder", "Show in Finder") +
+        (removed
+          ? button("detach/" + esc(f.id), "", "Undo")
+          : small("detach/" + esc(f.id), "close", "Detach file")) +
+        "</div>"
+      );
+    })
+    .join("");
+}
+function stageFiles(token, items) {
+  if (!modal.open || editing?.session !== token || pending) return;
+  editing.files.push(...items);
+  editing.uploads.push(...items.map((x) => x.id));
+  drawFiles();
+  const el = $("#filelist");
+  el.scrollTop = el.scrollHeight;
+  el.scrollIntoView({ block: "nearest" });
+}
+function showThumb(token, key, image) {
+  if (!modal.open || editing?.session !== token) return;
+  editing.images[key] = image;
+  drawFiles();
+}
+function detachFile(id) {
+  if (editing.uploads.includes(id)) {
+    editing.uploads = editing.uploads.filter((x) => x !== id);
+    editing.files = editing.files.filter((x) => x.id !== id);
+  } else if (editing.detach.includes(id))
+    editing.detach = editing.detach.filter((x) => x !== id);
+  else editing.detach.push(id);
+  drawFiles();
+}
+modal.addEventListener("close", () => {
+  if (!modal.open && !widget) send("endFiles");
+});
 function updateStatus() {
   const f = modal.querySelector("form").elements,
     s = f.status.value,
@@ -934,7 +1042,13 @@ modal.onsubmit = (e) => {
   } else {
     let t = editing.t;
     saveTask(
-      { ...data, id: t.id || "", version: t.version || 0 },
+      {
+        ...data,
+        id: t.id || "",
+        version: t.version || 0,
+        uploads: editing.uploads,
+        detach: editing.detach,
+      },
       editing.project,
     );
   }
@@ -951,6 +1065,17 @@ document.addEventListener("click", (e) => {
     return;
   }
   switch (a) {
+    case "detach":
+      detachFile(id);
+      break;
+    case "chooseFiles":
+    case "pasteFiles":
+      send(a);
+      break;
+    case "preview":
+    case "reveal":
+      send(a, { id });
+      break;
     case "widget":
       send("showWidget");
       break;
@@ -1029,6 +1154,10 @@ document.addEventListener("click", (e) => {
       modal.close();
       break;
     case "archive": {
+      if (editing.uploads.length || editing.detach.length) {
+        toast("Save your attachment changes before archiving.");
+        break;
+      }
       let t = editing.t;
       saveTask(
         { id: t.id, version: t.version, archived: !t.archived },

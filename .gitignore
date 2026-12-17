@@ -10,3 +10,4 @@ previous.json
 settings*.json
 backups/
 .env*
+attachments/
