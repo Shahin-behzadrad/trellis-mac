@@ -19,6 +19,9 @@ const colors = [
   "#d4db8b",
 ];
 const icons = {
+  github:
+    "M9 21v-4c-4 1-4-2-6-2m12 6v-4q0-1-.8-1.6C19 15 21 13 21 9a6 6 0 0 0-1.6-4A5 5 0 0 0 19 2l-4 2a12 12 0 0 0-6 0L5 2a5 5 0 0 0-.4 3A6 6 0 0 0 3 9c0 4 2 6 6.8 6.4Q9 16 9 17",
+  sync: "M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5",
   clip: "M8 12.5 15 5.5a3 3 0 1 1 4.24 4.24l-9.2 9.2a5 5 0 0 1-7.07-7.07l9.1-9.1M6.5 14l9.3-9.3M7 13.5a1.5 1.5 0 0 0 2.12 2.12l7.2-7.2",
   paste: "M8 5H5v16h14V5h-3M8 3h8v4H8zM9 13h6m-3-3v6",
   plus: "M12 5v14M5 12h14",
@@ -151,7 +154,12 @@ function receive(data, mine) {
     toast(data.error);
     return;
   }
-  if (db && data.rev < db.rev) return;
+  if (db && data.rev < db.rev && !mine) return;
+  if (data.selected) {
+    active = data.selected;
+    reset();
+  }
+  if (db && data.rev < db.rev) data = db;
   if (!db) {
     try {
       active = localStorage.getItem(widget ? "mini" : "board");
@@ -166,11 +174,19 @@ function receive(data, mine) {
     }
     modal.close();
     editing = null;
-    toast("Saved");
+    const justSynced = data.projects.find((x) => x.id === active)?.github;
+    toast(
+      justSynced?.error
+        ? "GitHub sync needs attention"
+        : justSynced?.pending
+          ? "Saved · Changes queued"
+          : "Saved",
+    );
   }
   let available = db.projects.filter((x) => !x.hidden);
   p =
     available.find((x) => x.id === active) ||
+    available.find((x) => x.github) ||
     (widget ? available.find((x) => x.path) : null) ||
     available[0];
   active = p?.id;
@@ -201,7 +217,9 @@ function openBoard(a) {
     toast("Finish the open editor first");
     return;
   }
-  if (a.id) selectProject(a.id);
+  if (a.id && db.projects.some((x) => x.id === a.id && !x.hidden))
+    selectProject(a.id);
+  else if (a.id) return;
   if (a.task) taskForm(a.task);
   if (a.add) newTask();
 }
@@ -244,11 +262,122 @@ function projects() {
     )
     .join("");
 }
+function laneStates() {
+  if (!p?.github) return states;
+  return Object.fromEntries(
+    Object.keys(p.github.options)
+      .filter((k) => states[k])
+      .map((k) => [k, states[k]]),
+  );
+}
+function syncLabel(g) {
+  if (!g) return "Connect GitHub";
+  if (g.paused) return "Sync paused";
+  if (g.error) return "Sync error";
+  if (g.conflicts) return "Review changes";
+  if (g.pending) return "Changes queued";
+  return "GitHub synced";
+}
+function githubPanel() {
+  const g = p.github;
+  editing = { kind: "github", project: p.id, rev: db.rev };
+  if (!g) {
+    dialog(
+      "Connect GitHub Projects",
+      '<div class="info"><h3>' +
+        esc(p.name) +
+        "</h3><p>Paste a Project URL. The GitHub board becomes this project’s starting point. Existing local tasks stay in a separate archived project. They won’t be uploaded.</p></div>" +
+        field(
+          "Project URL",
+          "url",
+          "",
+          500,
+          'required type="url" placeholder="https://github.com/orgs/your-team/projects/1"',
+        ) +
+        '<label class="public"><input type="checkbox" name="allowPublic"> Allow a public board</label>' +
+        "<p>Future title, description, status, assignee and archive changes sync both ways. New tasks become shared drafts. Attachments, private status reasons, dates, priority and covers stay on this Mac.</p>",
+      submit("Connect and sync"),
+    );
+    return;
+  }
+  const conflicts = p.tasks
+    .filter((t) => t.conflict)
+    .map((t) => {
+      const diff = Object.keys(t.conflict)
+        .filter((k) => t.conflict[k] !== t[k])
+        .map(
+          (k) =>
+            '<div class="compare"><b>' +
+            esc(k) +
+            "</b><p>Trellis · " +
+            esc(t[k]) +
+            "</p><p>GitHub · " +
+            esc(t.conflict[k]) +
+            "</p></div>",
+        )
+        .join("");
+      return (
+        '<div class="conflict"><strong>' +
+        esc(t.title) +
+        "</strong>" +
+        diff +
+        '<div class="flex">' +
+        button("take/" + t.id, "", "Use GitHub", "secondary") +
+        button("keep/" + t.id, "", "Keep Trellis", "secondary") +
+        "</div></div>"
+      );
+    })
+    .join("");
+  dialog(
+    "GitHub Projects",
+    '<div class="info"><h3>' +
+      esc(g.title) +
+      "</h3><p>" +
+      esc(g.url) +
+      "</p><p>" +
+      syncLabel(g) +
+      " · Last checked " +
+      stamp(g.last) +
+      "</p>" +
+      (g.error ? '<p class="danger">' + esc(g.error) + "</p>" : "") +
+      "<p>Every minute while Trellis runs, it checks for remote edits. Local changes queue immediately. New tasks become drafts. Editing a title, description or assignee updates the underlying GitHub item.</p><p>Attachments, private status reasons, dates, priority and covers stay local. Archiving hides the item on both boards.</p></div>" +
+      button("visit", "open", "Open GitHub board", "secondary") +
+      conflicts,
+    button("pause", "", g.paused ? "Resume sync" : "Pause sync") +
+      '<div class="grow"></div>' +
+      button("cancel", "", "Close") +
+      (g.paused ? "" : button("sync", "sync", "Sync now", "primary")),
+  );
+}
+function assignee(t) {
+  return (p.github ? t.owners : t.person) || "Unassigned";
+}
+function ghStatus() {
+  if (p.demo) return "";
+  const g = p.github,
+    attention = g && (g.error || g.conflicts || g.paused);
+  return (
+    '<button data-act="github" class="gh ' +
+    (attention ? "attention" : "") +
+    '" title="' +
+    esc(g ? g.title + " · " + stamp(g.last) : "Connect a GitHub Project") +
+    '">' +
+    icon("github", 17) +
+    syncLabel(g) +
+    (g
+      ? '<span class="light ' +
+        (!attention && !g.pending ? "connected" : "") +
+        '"></span>'
+      : "") +
+    "</button>"
+  );
+}
+
 function summary(tasks) {
   let done = tasks.filter((t) => t.status === "done").length;
   return (
     '<div class="summary"><div class="meter">' +
-    Object.keys(states)
+    Object.keys(laneStates())
       .map(
         (k) =>
           '<i class="' +
@@ -288,7 +417,7 @@ function render() {
     "</nav>" +
     button("create", "plus", "Add project", "addproject") +
     '<div class="foot">' +
-    button("widget", "widget", "Desktop widget") +
+    button("widget", "widget", "Menu bar board") +
     button("connect", "claude", "Claude Code") +
     button("manage", "folder", "Manage projects") +
     "</div></aside>" +
@@ -308,7 +437,7 @@ function render() {
     '<input id="search" autocomplete="off" placeholder="Search tasks" value="' +
     esc(q) +
     '"><kbd>⌘ K</kbd></label>' +
-    small("widget", "widget", "Show desktop widget") +
+    small("widget", "widget", "Show menu bar board") +
     button("new", "plus", "New task", "primary") +
     "</header>" +
     (p
@@ -318,13 +447,15 @@ function render() {
         "</h1>" +
         summary(tasks) +
         "</div>" +
+        '<div class="integrations">' +
+        ghStatus() +
         '<button data-act="connect" class="link">' +
         icon("claude", 19) +
         'Claude Code <span class="light ' +
         (p.path && db.hook ? "connected" : "") +
         '"></span>' +
         (p.path && db.hook ? "Linked" : "Link project") +
-        "</button></div>" +
+        "</button></div></div>" +
         '<div class="tools">' +
         [
           ["board", "Board"],
@@ -336,6 +467,12 @@ function render() {
           )
           .join("") +
         '<div class="grow"></div>' +
+        (p.github
+          ? '<button class="remoteopen" data-act="visit">' +
+            esc(p.github.title) +
+            icon("open", 13) +
+            "</button>"
+          : "") +
         (p.source
           ? '<span class="source" title="Local snapshot from docs/first-customer-checklist.md">' +
             esc(p.source) +
@@ -351,9 +488,15 @@ function render() {
             future: "Planned ahead",
             late: "Overdue",
             ...Object.fromEntries(
-              [...new Set(p.tasks.map((t) => t.person).filter(Boolean))].map(
-                (x) => ["P" + x, x],
-              ),
+              [
+                ...new Set(
+                  p.tasks
+                    .flatMap((t) =>
+                      p.github ? assignee(t).split(", ") : [t.person],
+                    )
+                    .filter(Boolean),
+                ),
+              ].map((x) => ["P" + x, x]),
             ),
             ...Object.fromEntries(
               [...new Set(p.tasks.map((t) => t.tag).filter(Boolean))].map(
@@ -395,6 +538,8 @@ function matches(t) {
     t.archived === (view === "archive") &&
     [
       t.title,
+      t.owners,
+      t.remote?.number,
       t.reason,
       t.person,
       t.notes,
@@ -413,7 +558,10 @@ function matches(t) {
         t.date &&
         t.date < today() &&
         t.status !== "done") ||
-      filter === "P" + t.person ||
+      (filter.startsWith("P") &&
+        (p.github ? assignee(t).split(", ") : [t.person]).includes(
+          filter.slice(1),
+        )) ||
       filter === "T" + t.tag)
   );
 }
@@ -421,8 +569,10 @@ function paint() {
   const rows = p.tasks.filter(matches);
   if (view === "board") {
     $("#content").innerHTML =
-      '<div class="lanes">' +
-      Object.keys(states)
+      '<div class="lanes" style="--lanes:' +
+      Object.keys(laneStates()).length +
+      '">' +
+      Object.keys(laneStates())
         .map((k) => {
           let arr = rows.filter((t) => t.status === k);
           return (
@@ -473,7 +623,7 @@ function paint() {
       '</span><strong class="cut">' +
       esc(t.title) +
       '</strong><span class="cut">' +
-      esc(t.person || t.tag) +
+      esc(p.github ? assignee(t) : t.person || t.tag) +
       '</span><span class="state">' +
       icon(t.status) +
       states[t.status] +
@@ -531,12 +681,30 @@ function card(t) {
         t.attachments.length +
         "</span>"
       : "") +
-    (t.person
-      ? '<span class="person"><b>' +
-        esc(t.person[0]) +
-        '</b><span class="cut">' +
-        esc(t.person) +
-        "</span></span>"
+    (t.person || p.github
+      ? '<span class="owners">' +
+        assignee(t)
+          .split(", ")
+          .map((name) => {
+            const tone =
+              colors[
+                Array.from(name).reduce((a, c) => a + c.charCodeAt(0), 0) %
+                  colors.length
+              ];
+            return (
+              '<span class="person" title="' +
+              esc(name) +
+              '"><b style="background:' +
+              tone +
+              '">' +
+              esc(name[0]) +
+              '</b><span class="cut">' +
+              esc(name) +
+              "</span></span>"
+            );
+          })
+          .join("") +
+        "</span>"
       : "");
   return (
     '<button class="card" draggable="true" data-act="task/' +
@@ -546,23 +714,44 @@ function card(t) {
       ? '<img alt="" draggable="false" src="' + t.cover + '.jpg">'
       : "") +
     '<div class="pad">' +
+    (t.remote?.number
+      ? '<div class="issueid">#' +
+        t.remote.number +
+        (t.conflict ? " · Conflict" : "") +
+        "</div>"
+      : "") +
     (tag || priority
       ? '<div class="tagrow">' + tag + priority + "</div>"
       : "") +
     '<strong dir="auto">' +
     esc(t.title) +
     "</strong>" +
-    (t.reason ? '<p dir="auto">' + esc(t.reason) + "</p>" : "") +
+    (t.reason || t.notes
+      ? '<p dir="auto">' +
+        esc((t.reason || t.notes).split("\n")[0].replace(/[*`]/g, "")) +
+        "</p>"
+      : "") +
     (meta ? '<div class="meta">' + meta + "</div>" : "") +
     "</div></button>"
+  );
+}
+function nextState(t) {
+  if (t.status === "progress" && !laneStates().staging) return ["done", "Done"];
+  return (
+    {
+      todo: ["progress", "Start"],
+      progress: ["staging", "Stage"],
+      staging: ["done", "Done"],
+      done: ["todo", "Reopen"],
+    }[t.status] || ["progress", "Resume"]
   );
 }
 function renderMini(tasks) {
   if (!p) {
     root.innerHTML =
-      '<div class="grip" data-drag><i></i></div>' +
+      "" +
       button("open", "open", "Open Trellis") +
-      button("hide", "close", "Hide widget");
+      button("hide", "close", "Close menu");
     return;
   }
   const order = ["progress", "blocked", "waiting", "staging", "todo", "done"];
@@ -573,28 +762,22 @@ function renderMini(tasks) {
         order.indexOf(a.status) - order.indexOf(b.status) ||
         (a.date || "z").localeCompare(b.date || "z"),
     );
+  const lastTop = $(".minilist")?.scrollTop || 0;
   root.innerHTML =
-    '<div class="grip" data-drag><i></i></div><div class="minihead" data-drag><button class="switch" data-act="switch">' +
+    '<div class="minihead"><button class="switch" data-act="switch">' +
     projectMark(p) +
     '<b class="cut">' +
     esc(p.name) +
     "</b>" +
     icon("down", 15) +
     '</button><div class="grow"></div>' +
-    button(
-      "pin",
-      "pin",
-      "",
-      window.pinned ? "square lit" : "square",
-      window.pinned ? "Unpin from top" : "Keep on top",
-    ) +
     small("open", "open", "Open project") +
-    small("hide", "close", "Hide widget") +
+    small("hide", "close", "Close menu") +
     "</div>" +
     (projectsMenu ? '<nav class="chooser">' + projects() + "</nav>" : "") +
     summary(tasks) +
     '<div class="strip">' +
-    Object.keys(states)
+    Object.keys(laneStates())
       .map(
         (k) =>
           '<button title="' +
@@ -618,7 +801,7 @@ function renderMini(tasks) {
     (rows
       .map(
         (t) =>
-          '<button class="minirow ' +
+          '<div class="quickrow"><button class="minirow ' +
           t.status +
           '" data-act="task/' +
           t.id +
@@ -626,20 +809,27 @@ function renderMini(tasks) {
           icon(t.status, 17) +
           '<div><strong class="cut">' +
           esc(t.title) +
-          '</strong><span class="cut">' +
-          esc(
-            [t.person, t.reason || states[t.status]]
-              .filter(Boolean)
-              .join(" · "),
-          ) +
+          '</strong><span class="miniowners"><b>' +
+          esc(states[t.status]) +
+          "</b> · " +
+          esc(assignee(t)) +
           "</span></div>" +
           (t.attachments?.length ? icon("clip", 14) : "") +
           (t.date ? "<small>" + fmt(t.date) + "</small>" : "") +
-          "</button>",
+          "</button>" +
+          button(
+            "advance/" + t.id,
+            "",
+            nextState(t)[1],
+            "advance",
+            "Move to " + states[nextState(t)[0]],
+          ) +
+          "</div>",
       )
       .join("") || '<div class="empty">No tasks here yet</div>') +
     "</div>" +
     button("new", "plus", "New task", "miniadd");
+  $(".minilist").scrollTop = lastTop;
 }
 function dialog(title, content, foot = "", kind = "") {
   if (modal.contains($("#toast"))) document.body.append($("#toast"));
@@ -728,19 +918,49 @@ function taskForm(id, status) {
     .join("");
   dialog(
     (id ? "Edit task" : "New task") + "  /  " + p.name,
-    field(
-      "Task",
-      "title",
-      t.title,
-      220,
-      'required placeholder="What needs to happen?"',
-    ) +
+    '<label>Task<textarea name="title" rows="2" maxlength="256" required placeholder="What needs to happen?">' +
+      esc(t.title) +
+      "</textarea></label>" +
+      (p.github
+        ? '<div class="shared">' +
+          icon("github") +
+          "<span>" +
+          (t.remote?.number ? "GitHub #" + t.remote.number : "GitHub draft") +
+          " · Shared with project members</span>" +
+          (t.remote?.url
+            ? small("issue/" + t.id, "open", "Open on GitHub")
+            : "") +
+          "</div>" +
+          field(
+            "GitHub assignees",
+            "owners",
+            t.owners,
+            500,
+            'placeholder="Comma-separated GitHub usernames" list="accounts"',
+          ) +
+          '<datalist id="accounts">' +
+          [
+            ...new Set(
+              p.tasks
+                .flatMap((x) => (x.owners || "").split(", "))
+                .filter(Boolean),
+            ),
+          ]
+            .map((x) => '<option value="' + esc(x) + '">')
+            .join("") +
+          "</datalist>"
+        : "") +
+      "<label>" +
+      (p.github ? "GitHub description · Shared" : "Notes") +
+      '<textarea name="notes" rows="5" maxlength="65536" placeholder="Context, acceptance criteria, links and decisions…">' +
+      esc(t.notes) +
+      "</textarea></label>" +
       '<div class="attachments"><div class="filetools">' +
       button("chooseFiles", "clip", "Attach files") +
       button("pasteFiles", "paste", "Paste") +
       '<span>Drop files here or ⌘ V</span></div><div id="filelist"></div></div>' +
       '<div class="pair">' +
-      dropdown("Status", "status", states, status || t.status) +
+      dropdown("Status", "status", laneStates(), status || t.status) +
       dropdown(
         "Priority",
         "priority",
@@ -776,9 +996,6 @@ function taskForm(id, status) {
       button("year", "", "Next year", "secondary") +
       button("clear", "", "Clear") +
       "</div>" +
-      '<label>Notes<textarea name="notes" rows="4" maxlength="30000" placeholder="Context, acceptance criteria, links and decisions…">' +
-      esc(t.notes) +
-      "</textarea></label>" +
       '<label>Cover</label><div class="covers">' +
       covers
         .map(
@@ -908,6 +1125,7 @@ function updateStatus() {
   $("#who").textContent = wait ? "Waiting for *" : "Owner";
   $("#why").textContent = why ? "Reason *" : "Status reason";
   f.person.required = wait;
+  f.person.closest("label").hidden = !!p.github && !wait;
   f.reason.required = why;
   if (t.id && t.status !== s) {
     if (f.reason.value === t.reason) f.reason.value = "";
@@ -1032,6 +1250,18 @@ function saveTask(task, project = p.id) {
 modal.onsubmit = (e) => {
   e.preventDefault();
   let data = Object.fromEntries(new FormData(e.target));
+  if (editing?.kind === "github") {
+    if (!p.github) {
+      toast("Connecting to GitHub…");
+      commit("link", {
+        project: editing.project,
+        rev: editing.rev,
+        url: data.url,
+        allowPublic: !!data.allowPublic,
+      });
+    }
+    return;
+  }
   if (editing.kind === "project") {
     commit("project", {
       ...data,
@@ -1065,6 +1295,34 @@ document.addEventListener("click", (e) => {
     return;
   }
   switch (a) {
+    case "github":
+      githubPanel();
+      break;
+    case "pause":
+      commit("pause", { project: p.id, paused: !p.github.paused });
+      break;
+    case "visit":
+      send("visit", { url: p.github.url });
+      break;
+    case "issue":
+      send("visit", { url: p.tasks.find((t) => t.id === id).remote.url });
+      break;
+    case "sync":
+      toast("Checking GitHub…");
+      commit("sync", { project: p.id });
+      break;
+    case "take":
+    case "keep": {
+      const t = p.tasks.find((t) => t.id === id);
+      commit("resolve", {
+        project: p.id,
+        task: id,
+        version: t.version,
+        remote: t.conflict,
+        choice: a === "take" ? "remote" : "local",
+      });
+      break;
+    }
     case "detach":
       detachFile(id);
       break;
@@ -1076,11 +1334,21 @@ document.addEventListener("click", (e) => {
     case "reveal":
       send(a, { id });
       break;
+    case "advance": {
+      const t = p.tasks.find((t) => t.id === id);
+      if (t)
+        saveTask({
+          id: t.id,
+          version: t.version,
+          status: nextState(t)[0],
+          person: t.status === "waiting" ? "" : t.person,
+        });
+      break;
+    }
     case "widget":
       send("showWidget");
       break;
     case "hide":
-    case "pin":
     case "folder":
     case "files":
       send(a);
@@ -1194,6 +1462,7 @@ document.addEventListener("keydown", (e) => {
     modal.querySelector("form").requestSubmit();
   if (e.key === "Escape" && !modal.open) {
     if (widget) {
+      if (!projectsMenu) send("hide");
       projectsMenu = false;
       render();
     } else {

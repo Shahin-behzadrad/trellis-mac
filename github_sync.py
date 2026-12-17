@@ -1,0 +1,334 @@
+"""GitHub Projects v2 transport. Uses the user's existing GitHub CLI credentials."""
+
+import json, os, re, subprocess
+from pathlib import Path
+
+STATES = {
+    "todo": "Todo",
+    "progress": "In progress",
+    "waiting": "Waiting",
+    "staging": "On staging",
+    "done": "Done",
+    "blocked": "Blocked",
+}
+KEYS = ("title", "notes", "status", "archived", "owners")
+MARKER = re.compile(r"(?:\n\n)?<!-- trellis-card:([a-f0-9]{10}) -->\s*$")
+
+
+def status_key(label):
+    normalized = re.sub("[^a-z]", "", label.lower())
+    return {
+        "todo": "todo",
+        "backlog": "todo",
+        "progress": "progress",
+        "inprogress": "progress",
+        "waiting": "waiting",
+        "waitingfor": "waiting",
+        "staging": "staging",
+        "onstaging": "staging",
+        "done": "done",
+        "completed": "done",
+        "blocked": "blocked",
+    }.get(normalized)
+
+
+def options(field):
+    result = {}
+    for opt in field["options"]:
+        key = status_key(opt["name"])
+        if not key or key in result:
+            raise ValueError("Unsupported or ambiguous GitHub status: " + opt["name"])
+        result[key] = opt["id"]
+    if "todo" not in result:
+        raise ValueError("GitHub needs a Todo status")
+    return result
+
+
+def api(query, **variables):
+    gh = next(
+        (
+            str(p)
+            for p in (
+                Path("/opt/homebrew/bin/gh"),
+                Path("/usr/local/bin/gh"),
+                Path.home() / ".local/bin/gh",
+            )
+            if p.is_file()
+        ),
+        None,
+    )
+    if not gh:
+        raise ValueError("Install GitHub CLI and sign in with project access.")
+    r = subprocess.run(
+        [gh, "api", "--hostname", "github.com", "graphql", "--input", "-"],
+        input=json.dumps(dict(query=query, variables=variables)),
+        text=True,
+        capture_output=True,
+        timeout=35,
+        cwd=Path.home(),
+        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
+    )
+    if r.returncode:
+        raise ValueError(
+            (
+                r.stderr
+                or "GitHub is unavailable. Check gh auth status and project access."
+            )[:400]
+        )
+    out = json.loads(r.stdout)
+    if out.get("errors"):
+        raise ValueError(out["errors"][0]["message"])
+    return out["data"]
+
+
+def resolve(url):
+    m = re.fullmatch(
+        r"https://github\.com/(orgs|users)/([A-Za-z0-9-]+)/projects/(\d+)(?:/views/\d+)?/?(?:\?.*)?",
+        url.strip(),
+    )
+    if not m:
+        raise ValueError("Enter a GitHub Projects URL for an organization or user.")
+    kind, owner, number = m.groups()
+    field = "organization" if kind == "orgs" else "user"
+    query = (
+        "query($owner:String!,$number:Int!){owner:"
+        + field
+        + "(login:$owner){projectV2(number:$number){id url title public viewerCanUpdate items(first:1){totalCount}}}}"
+    )
+    return api(query, owner=owner, number=int(number))["owner"]["projectV2"]
+
+
+QUERY = """query($id:ID!,$cursor:String){
+ node(id:$id){...on ProjectV2{
+ id url title public viewerCanUpdate updatedAt
+ field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
+ items(first:80,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
+  id isArchived
+  status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{optionId name}}
+  area:fieldValueByName(name:"Area"){...on ProjectV2ItemFieldSingleSelectValue{name}}
+  content{__typename
+   ...on DraftIssue{id title body assignees(first:10){nodes{login}}}
+   ...on Issue{id title body url number assignees(first:10){nodes{login}}}
+   ...on PullRequest{id title body url number assignees(first:10){nodes{login}}}
+  }
+ }}}}}"""
+
+
+def decode(item, opts):
+    content = item.get("content")
+    if not content:
+        raise ValueError(
+            "A GitHub item is inaccessible. Check your repository access. Sync paused."
+        )
+    status = (item.get("status") or {}).get("optionId")
+    key = next((k for k, v in opts.items() if v == status), None)
+    if status and not key:
+        raise ValueError("GitHub status changed during sync. Retry.")
+    body = (content.get("body") or "").replace("\r\n", "\n")
+    marker = MARKER.search(body)
+    meta = dict(
+        item=item["id"],
+        content=content["id"],
+        kind=content["__typename"],
+        url=content.get("url", ""),
+        number=content.get("number"),
+        area=(item.get("area") or {}).get("name", ""),
+        assignees=[x["login"] for x in content["assignees"]["nodes"]],
+        unassigned=not status,
+    )
+    return dict(
+        meta=meta,
+        marker=marker.group(1) if marker else "",
+        title=content["title"],
+        notes=MARKER.sub("", body),
+        owners=", ".join(sorted(meta["assignees"], key=str.lower)),
+        status=key or "todo",
+        archived=item["isArchived"],
+    )
+
+
+def fetch(ident, retries=2):
+    first = None
+    cursor = None
+    rows = {}
+    while True:
+        project = api(QUERY, id=ident, cursor=cursor)["node"]
+        if not project or not project.get("field"):
+            raise ValueError(
+                "Project unavailable or missing a single-select Status field."
+            )
+        field = project["field"]
+        opts = options(field)
+        items = project["items"]
+        stamp = (project.get("updatedAt"), items["totalCount"])
+        if first is None:
+            first = stamp
+        if first != stamp:
+            if retries:
+                return fetch(ident, retries - 1)
+            raise ValueError("Board changed during pagination. Retrying shortly.")
+        for item in items["nodes"]:
+            rows[item["id"]] = decode(item, opts)
+        if not items["pageInfo"]["hasNextPage"]:
+            break
+        cursor = items["pageInfo"]["endCursor"]
+    if len(rows) != items["totalCount"]:
+        if retries:
+            return fetch(ident, retries - 1)
+        raise ValueError("Incomplete project listing. Retry before merging.")
+    return dict(
+        id=ident,
+        title=project["title"],
+        url=project["url"],
+        public=project["public"],
+        field=field["id"],
+        options=opts,
+        writable=project["viewerCanUpdate"],
+    ), rows
+
+
+def body(notes, marker):
+    return notes + ("\n\n<!-- trellis-card:" + marker + " -->" if marker else "")
+
+
+def create(g, t):
+    result = api(
+        """mutation($project:ID!,$title:String!,$body:String!){
+      addProjectV2DraftIssue(input:{projectId:$project,title:$title,body:$body}){projectItem{id content{... on DraftIssue{id}}}}}""",
+        project=g["id"],
+        title=t["title"],
+        body=body(t["notes"], t["id"]),
+    )["addProjectV2DraftIssue"]["projectItem"]
+    meta = dict(
+        item=result["id"],
+        content=result["content"]["id"],
+        kind="DraftIssue",
+        number=None,
+        url="",
+        area="",
+        assignees=[],
+        unassigned=True,
+    )
+    return dict(
+        meta=meta,
+        marker=t["id"],
+        title=t["title"],
+        notes=t["notes"],
+        owners="",
+        status="todo",
+        archived=False,
+    )
+
+
+def names(raw):
+    logins = sorted(
+        {name.strip().lstrip("@") for name in raw.split(",") if name.strip()},
+        key=str.lower,
+    )
+    if len(logins) > 10 or not all(
+        re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", name) for name in logins
+    ):
+        raise ValueError("Use up to ten GitHub usernames separated by commas.")
+    return logins
+
+
+def push(g, r, changes):
+    m = r["meta"]
+    if "status" in changes and changes["status"] not in g["options"]:
+        raise ValueError(
+            "Add " + STATES[changes["status"]] + " to GitHub before syncing this move."
+        )
+    if changes.get("archived") is False:
+        archive(g, m, False)
+    text = {}
+    if "title" in changes:
+        text["title"] = changes["title"]
+    if "notes" in changes:
+        text["body"] = body(changes["notes"], r["marker"])
+    if "owners" in changes:
+        accounts = names(changes["owners"])
+        text["assigneeIds"] = [
+            api("query($login:String!){user(login:$login){id}}", login=login)["user"][
+                "id"
+            ]
+            for login in accounts
+        ]
+        m["assignees"] = accounts
+    if text:
+        operation, ident = {
+            "Issue": ("Issue", "id"),
+            "DraftIssue": ("ProjectV2DraftIssue", "draftIssueId"),
+            "PullRequest": ("PullRequest", "pullRequestId"),
+        }[m["kind"]]
+        text[ident] = m["content"]
+        api(
+            "mutation($input:Update"
+            + operation
+            + "Input!){update"
+            + operation
+            + "(input:$input){clientMutationId}}",
+            input=text,
+        )
+    if "status" in changes:
+        api(
+            """mutation($input:UpdateProjectV2ItemFieldValueInput!){updateProjectV2ItemFieldValue(input:$input){clientMutationId}}""",
+            input={
+                "projectId": g["id"],
+                "itemId": m["item"],
+                "fieldId": g["field"],
+                "value": {"singleSelectOptionId": g["options"][changes["status"]]},
+            },
+        )
+        m["unassigned"] = False
+    if changes.get("archived"):
+        archive(g, m, True)
+
+
+def archive(g, m, flag):
+    action = "archive" if flag else "unarchive"
+    api(
+        "mutation($project:ID!,$item:ID!){"
+        + action
+        + "ProjectV2Item(input:{projectId:$project,itemId:$item}){clientMutationId}}",
+        project=g["id"],
+        item=m["item"],
+    )
+
+
+def values(t):
+    return {k: t[k] for k in KEYS}
+
+
+def pending(p):
+    for t in p["tasks"]:
+        r = t.get("remote")
+        if (not r and not t["archived"]) or (
+            r and not r.get("removed") and r["base"] != values(t)
+        ):
+            return True
+    return False
+
+
+def reconcile(g, t, r):
+    """Three-way merge. Never replace a concurrently changed field without a choice."""
+    remote = t.get("remote", {})
+    base = remote.get("base", values(r))
+    changes = {}
+    conflicts = {}
+    for k in KEYS:
+        if t[k] == r[k]:
+            continue
+        if t[k] == base[k] and remote:
+            continue
+        if r[k] != base[k]:
+            conflicts[k] = r[k]
+        else:
+            changes[k] = t[k]
+    if not remote and r["meta"]["unassigned"]:
+        changes["status"] = t["status"]
+    if conflicts:
+        return conflicts
+    if changes:
+        push(g, r, changes)
+        r.update(changes)
+    return {}

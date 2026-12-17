@@ -25,4 +25,13 @@ if ! mv "$temp/Trellis.app" "$app"; then
   fi
   exit 1
 fi
+# A suspended copy of the previous extension can keep serving stale
+# timelines. Only retire instances from this exact installation.
+widget="$app/Contents/PlugIns/TrellisWidget.appex"
+while read -r pid; do
+  if [[ "$(ps -p "$pid" -o comm=)" == "$widget/Contents/MacOS/TrellisWidget" ]]; then
+    kill -TERM "$pid" || true
+  fi
+done < <(pgrep -x TrellisWidget || true)
 open "$app"
+pluginkit -a "$widget"

@@ -1,10 +1,7 @@
 import AppKit
 import WebKit
+import WidgetKit
 
-final class Panel: NSPanel {
-  override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { false }
-}
 let defaults = UserDefaults.standard
 let base = Bundle.main.resourceURL!
 let path =
@@ -14,11 +11,16 @@ let file = path + "/boards.json"
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler,
   WKNavigationDelegate
 {
-  var board: NSWindow!, panel: Panel!, main: WKWebView!, mini: WKWebView!, item: NSStatusItem!
+  var board: NSWindow!, main: WKWebView!, mini: WKWebView!, item: NSStatusItem!
   var last: Date?, settingsStamp: Date?, timer: Timer?, down: NSEvent?
   let attachments = Attachments()
   let queue = DispatchQueue(label: "trellis.store")
-  var pinned: Bool { defaults.bool(forKey: "pinned") }
+  let githubQueue = DispatchQueue(label: "trellis.github", qos: .utility)
+  var connected = false, syncing = false
+  var nextSync = Date.distantPast
+  let popover = NSPopover()
+  var queuedURL: [String: Any]?
+  var ready = false
   func applicationDidFinishLaunching(_ note: Notification) {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     buildMenus()
@@ -39,21 +41,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     board.isReleasedWhenClosed = false
     main = web(false)
     board.contentView = main
-    panel = Panel(
-      contentRect: NSRect(x: screen.maxX - 382, y: screen.maxY - 462, width: 356, height: 434),
-      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.isReleasedWhenClosed = false
-    panel.isFloatingPanel = true
-    panel.hidesOnDeactivate = false
-    panel.backgroundColor = .clear
-    panel.isOpaque = false
-    panel.hasShadow = true
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    panel.setFrameAutosaveName("Trellis Panel")
-    panel.level = pinned ? .floating : .normal
     mini = web(true)
-    mini.setValue(false, forKey: "drawsBackground")
-    panel.contentView = mini
+    let vc = NSViewController()
+    mini.frame = NSRect(x: 0, y: 0, width: 368, height: 470)
+    vc.view = mini
+    vc.preferredContentSize = mini.frame.size
+    popover.contentViewController = vc
+    popover.contentSize = mini.frame.size
+    popover.behavior = .transient
+    popover.animates = true
+    popover.appearance = NSAppearance(named: .darkAqua)
     _ = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
       self?.down = e
       return e
@@ -69,16 +66,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
     timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
       guard let s = self else { return }
+      if s.connected && !s.syncing && Date() >= s.nextSync {
+        s.run(["op": "sync"], nil)
+      }
       let stamp = s.modified(file)
       let settings = s.modified(NSHomeDirectory() + "/.claude/settings.json")
       if stamp != s.last || settings != s.settingsStamp {
+        if stamp != s.last { WidgetCenter.shared.reloadTimelines(ofKind: "TrellisBoard") }
         s.last = stamp
         s.settingsStamp = settings
         s.read()
       }
     }
     showMain()
-    if !defaults.bool(forKey: "hideMini") { panel.orderFrontRegardless() }
+
     #if TEST
       smoke()
     #endif
@@ -91,7 +92,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     config.userContentController.add(self, name: "native")
     config.userContentController.addUserScript(
       WKUserScript(
-        source: "window.widget=\(widget);window.pinned=\(pinned);", injectionTime: .atDocumentStart,
+        source: "window.widget=\(widget);", injectionTime: .atDocumentStart,
         forMainFrameOnly: true))
     let view = FileWebView(frame: .zero, configuration: config)
     view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
@@ -110,7 +111,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         ? .allow : .cancel)
   }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { read() }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    read()
+    if webView === main {
+      ready = true
+      if let info = queuedURL {
+        queuedURL = nil
+        call(main, "openBoard(info)", ["info": info])
+      }
+    }
+  }
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard let u = urls.first, u.scheme == "trellis-board", u.host == "open" else { return }
+    let parts = u.path.split(separator: "/").map(String.init)
+    guard let id = parts.first, id.count == 10, id.allSatisfy({ $0.isHexDigit }) else { return }
+    let task = parts.count > 1 ? parts[1] : ""
+    let info: [String: Any] = ["id": id, "task": task == "new" ? "" : task, "add": task == "new"]
+    if ready {
+      showMain()
+      call(main, "openBoard(info)", ["info": info])
+    } else {
+      queuedURL = info
+    }
+  }
   func call(_ v: WKWebView, _ js: String, _ args: [String: Any] = [:]) {
     v.callAsyncJavaScript(js, arguments: args, in: nil, in: .page) { r in
       if case .failure(let err) = r { NSLog("Trellis: %@", err.localizedDescription) }
@@ -118,7 +141,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   }
   func read() { run(["op": "read"], nil) }
   func run(_ msg: [String: Any], _ sender: WKWebView?) {
-    queue.async {
+    let op = msg["op"] as? String ?? "read"
+    let network = op == "sync" || op == "link"
+    if network { syncing = true }
+    let work = network ? githubQueue : queue
+    work.async {
       var payload: [String: Any]
       do {
         let p = Process()
@@ -138,6 +165,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       } catch { payload = ["error": error.localizedDescription] }
       let answer = payload
       DispatchQueue.main.async {
+        if network {
+          self.syncing = false
+          self.nextSync = Date().addingTimeInterval(60)
+        }
+        if let projects = answer["projects"] as? [[String: Any]] {
+          let boards = projects.filter { $0["hidden"] as? Bool != true }.compactMap {
+            $0["github"] as? [String: Any]
+          }.filter { $0["paused"] as? Bool != true }
+          self.connected = !boards.isEmpty
+          if !network
+            && (op == "pause" || op == "resolve"
+              || boards.contains(where: {
+                $0["pending"] as? Bool == true && ($0["error"] as? String ?? "").isEmpty
+                  && ($0["conflicts"] as? Int ?? 0) == 0
+              }))
+          {
+            self.nextSync = Date.distantPast
+          }
+        }
         for v in [self.main!, self.mini!]
         where sender == nil || v === sender || answer["error"] == nil {
           self.call(
@@ -166,13 +212,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       if !attachments.paste() { attachments.alert("Copy a screenshot or file first.") }
     case "preview", "reveal":
       if let id = a["id"] as? String { attachments.show(id, reveal: op == "reveal") }
-    case "project", "connection": run(a, v)
+    case "project", "connection", "link", "sync", "pause", "resolve": run(a, v)
+    case "visit":
+      if let raw = a["url"] as? String, let url = URL(string: raw), url.scheme == "https",
+        url.host == "github.com"
+      {
+        NSWorkspace.shared.open(url)
+      }
     case "showWidget": showMini()
     case "hide": hideMini()
-    case "pin":
-      defaults.set(!pinned, forKey: "pinned")
-      panel.level = pinned ? .floating : .normal
-      call(mini, "window.pinned=value;render()", ["value": pinned])
     case "open":
       showMain()
       call(main, "openBoard(info)", ["info": a])
@@ -200,18 +248,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
   }
   @objc func showMain() {
+    hideMini()
     NSApp.activate(ignoringOtherApps: true)
     board.makeKeyAndOrderFront(nil)
   }
   @objc func showMini() {
-    defaults.set(false, forKey: "hideMini")
-    panel.orderFrontRegardless()
+    guard let button = item.button else { return }
+    if !popover.isShown {
+      popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      popover.contentViewController?.view.window?.makeKey()
+      read()
+    }
   }
-  @objc func hideMini() {
-    defaults.set(true, forKey: "hideMini")
-    panel.orderOut(nil)
-  }
-  @objc func toggleMini() { panel.isVisible ? hideMini() : showMini() }
+  @objc func hideMini() { if popover.isShown { popover.performClose(nil) } }
+  @objc func toggleMini() { popover.isShown ? hideMini() : showMini() }
   @objc func newTask() {
     showMain()
     call(main, "newTask()")
@@ -233,8 +283,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       m.addItem(withTitle: "Open Trellis", action: #selector(showMain), keyEquivalent: "0").target =
         self
       m.addItem(withTitle: "New Task", action: #selector(newTask), keyEquivalent: "n").target = self
-      m.addItem(withTitle: "Toggle Widget", action: #selector(toggleMini), keyEquivalent: "j")
-        .target = self
+      m.addItem(
+        withTitle: "Toggle Menu Bar Board", action: #selector(toggleMini), keyEquivalent: "j"
+      )
+      .target = self
       m.addItem(.separator())
     }
     let app = submenu("Trellis")
@@ -260,11 +312,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(
       systemSymbolName: "rectangle.split.3x1", accessibilityDescription: "Trellis")
-    let popup = NSMenu()
-    commands(popup)
-    popup.addItem(
-      withTitle: "Quit Trellis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item.menu = popup
+    item.button?.toolTip = "Trellis"
+    item.button?.target = self
+    item.button?.action = #selector(toggleMini)
   }
   #if TEST
     func smoke() {
