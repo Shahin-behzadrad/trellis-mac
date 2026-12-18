@@ -19,6 +19,8 @@ const colors = [
   "#d4db8b",
 ];
 const icons = {
+  chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z",
+  bell: "M6 9a6 6 0 1 1 12 0c0 6 3 6 3 8H3c0-2 3-2 3-8Zm4 11a2 2 0 0 0 4 0M12 1v2",
   github:
     "M9 21v-4c-4 1-4-2-6-2m12 6v-4q0-1-.8-1.6C19 15 21 13 21 9a6 6 0 0 0-1.6-4A5 5 0 0 0 19 2l-4 2a12 12 0 0 0-6 0L5 2a5 5 0 0 0-.4 3A6 6 0 0 0 3 9c0 4 2 6 6.8 6.4Q9 16 9 17",
   sync: "M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5",
@@ -192,6 +194,10 @@ function receive(data, mine) {
   active = p?.id;
   remember();
   render();
+  if (modal.open && p?.github) {
+    if ($("#events")) drawActivity();
+    if ($("#discussion")) drawDiscussion();
+  }
   if (queued) {
     let a = queued;
     queued = null;
@@ -220,6 +226,7 @@ function openBoard(a) {
   if (a.id && db.projects.some((x) => x.id === a.id && !x.hidden))
     selectProject(a.id);
   else if (a.id) return;
+  if (a.activity && p?.github) showActivity();
   if (a.task) taskForm(a.task);
   if (a.add) newTask();
 }
@@ -352,11 +359,93 @@ function githubPanel() {
 function assignee(t) {
   return (p.github ? t.owners : t.person) || "Unassigned";
 }
+let macAlerts = "";
+function alertState(state) {
+  macAlerts = state;
+  if (modal.open && $("#alert-settings")) refreshAlertSettings();
+}
+function refreshAlertSettings() {
+  $("#alert-settings").innerHTML = button(
+    "alertSettings", "bell",
+    macAlerts === "off" ? "Mac alerts off · Settings" :
+    macAlerts === "on" ? "Mac alerts on" : "Notification settings",
+    macAlerts === "off" ? "warn" : "",
+  );
+}
+function unread(task) {
+  return (p.activity || []).filter(e => e.unread && (!task || task === e.task));
+}
+function markRead(task) {
+  const ids = unread(task).map(e => e.id);
+  if (ids.length) send("seen", {project:p.id, ids});
+}
+function activityButton() {
+  const count = unread().length;
+  return button("activity","bell", count ? String(count) : "", "alerts" +
+    (count ? " hasNews" : ""), "GitHub activity" + (count ? " · " + count + " unread" : ""));
+}
+function showActivity() {
+  editing = null;
+  dialog("GitHub activity", '<div id="events"></div>',
+    '<div id="alert-settings"></div><div class="grow"></div>' +
+    button("readAll","","Mark all read","secondary"), "activityForm");
+  refreshAlertSettings();
+  drawActivity();
+}
+function drawActivity() {
+  const entries = p.activity || [];
+  const content = entries.map(e =>
+    '<button type="button" class="event ' + (e.unread ? "unread" : "") +
+    '" data-act="event/' + esc(e.id) + '"><i></i><div><strong>' +
+    esc(e.title) + '</strong><p>' + esc(e.message) + '</p><small>' +
+    stamp(e.at) + '</small></div>' + icon("open",14) + '</button>'
+  ).join("");
+  $("#events").innerHTML = '<div class="activityTop"><strong>' + esc(p.name) +
+    '</strong><span>' + unread().length + ' unread</span></div>' +
+    (content || '<div class="noDiscussion">' + icon("bell",24) +
+      '<strong>No new activity</strong><p>New comments and board changes will appear here after sync.</p></div>');
+  $('[data-act="readAll"]').disabled = !unread().length;
+}
+function drawDiscussion() {
+  const panel = $("#discussion");
+  if (!panel || !modal.open || editing?.kind !== "task") return;
+  const task = p.tasks.find(t => t.id === editing.t.id);
+  if (!task?.remote) return;
+  const comments = task.remote.comments;
+  const state = p.github.error ? "Sync error · Showing saved comments" :
+    p.github.paused ? "Sync paused" : "Checked " + stamp(p.github.last);
+  const html = '<div class="threadHead flex">' + icon("chat",17) +
+    '<strong>Comments</strong><span>' + (comments?.length ?? "…") +
+    '</span><div class="grow"></div>' +
+    (p.github.paused ? "" : small("refreshDiscussion","sync","Sync GitHub now")) +
+    '</div><div class="threadStatus">' + esc(state) + '</div>' +
+    '<div class="threadList">' +
+    (comments?.length ? comments.map((c,i) => {
+      const author = c.author?.login || "Ghost";
+      return '<div class="comment"><div class="flex"><b>' + esc(author[0].toUpperCase()) +
+        '</b><strong class="cut">@' + esc(author) + '</strong><div class="grow"></div>' +
+        small("comment/" + i, "open", "Open comment on GitHub") +
+        '</div><small>' + stamp(c.createdAt) + (c.updatedAt !== c.createdAt ? " · edited" : "") +
+        '</small><p dir="auto">' + esc(c.body) + '</p></div>';
+    }).join("") : '<div class="noDiscussion">' + icon("chat",24) +
+      '<strong>' + (comments ? "No comments yet" : "Waiting for GitHub sync") +
+      '</strong></div>') +
+    '</div>' + button("issue/" + task.id, "open", "Reply on GitHub", "reply");
+  const list = panel.querySelector(".threadList");
+  const atBottom = !list || list.scrollHeight - list.scrollTop - list.clientHeight < 12;
+  const top = list?.scrollTop || 0;
+  if (editing.thread === html) return;
+  editing.thread = html;
+  panel.innerHTML = html;
+  const next = panel.querySelector(".threadList");
+  next.scrollTop = atBottom ? next.scrollHeight : top;
+}
 function ghStatus() {
   if (p.demo) return "";
   const g = p.github,
     attention = g && (g.error || g.conflicts || g.paused);
   return (
+    (g ? activityButton() : "") +
     '<button data-act="github" class="gh ' +
     (attention ? "attention" : "") +
     '" title="' +
@@ -681,6 +770,9 @@ function card(t) {
         "</span>"
       : "") +
     (t.notes ? icon("note", 14) : "") +
+    (t.remote?.comments?.length
+      ? '<span class="commentCount" title="GitHub comments">' +
+        icon("chat", 14) + t.remote.comments.length + "</span>" : "") +
     (t.attachments?.length
       ? '<span class="paper">' +
         icon("clip", 14) +
@@ -721,7 +813,7 @@ function card(t) {
       : "") +
     '<div class="pad">' +
     (t.remote?.number
-      ? '<div class="issueid">#' +
+      ? '<div class="issueid">' + (unread(t.id).length ? '<i class="newsDot"></i>' : "") + '#' +
         t.remote.number +
         (t.conflict ? " · Conflict" : "") +
         "</div>"
@@ -777,6 +869,7 @@ function renderMini(tasks) {
     "</b>" +
     icon("down", 15) +
     '</button><div class="grow"></div>' +
+    (p.github ? activityButton() : "") +
     small("open", "open", "Open project") +
     small("hide", "close", "Close menu") +
     "</div>" +
@@ -1034,6 +1127,16 @@ function taskForm(id, status) {
       submit(id ? "Save changes" : "Create task"),
     "taskform",
   );
+  if (t.remote?.url) {
+    const body = modal.querySelector(".body");
+    const split = document.createElement("div");
+    split.className = "editorSplit";
+    body.replaceWith(split);
+    split.append(body);
+    split.insertAdjacentHTML("beforeend", '<div id="discussion"></div>');
+    drawDiscussion();
+  }
+  if (p.github && id) markRead(id);
   drawFiles();
   send("beginFiles", {
     session: editing.session,
@@ -1255,6 +1358,7 @@ function saveTask(task, project = p.id) {
 }
 modal.onsubmit = (e) => {
   e.preventDefault();
+  if (!editing) return;
   let data = Object.fromEntries(new FormData(e.target));
   if (editing?.kind === "github") {
     if (!p.github) {
@@ -1301,6 +1405,34 @@ document.addEventListener("click", (e) => {
     return;
   }
   switch (a) {
+    case "activity":
+      if (widget) send("open", {id:p.id, activity:true});
+      else showActivity();
+      break;
+    case "alertSettings":
+      send("alertSettings");
+      break;
+    case "event": {
+      const entry = p.activity.find(e => e.id === id);
+      if (entry?.task) taskForm(entry.task);
+      else if (entry) {
+        send("seen", {project:p.id, ids:[entry.id]});
+        send("visit", {url:p.github.url});
+      }
+      break;
+    }
+    case "readAll":
+      markRead();
+      break;
+    case "refreshDiscussion":
+      send("refreshDiscussion", {project:p.id});
+      toast("Checking GitHub…");
+      break;
+    case "comment": {
+      const c = p.tasks.find(t => t.id === editing?.t?.id)?.remote?.comments?.[Number(id)];
+      if (c?.url) send("visit", {url:c.url});
+      break;
+    }
     case "github":
       githubPanel();
       break;

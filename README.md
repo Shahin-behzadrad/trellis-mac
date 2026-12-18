@@ -65,9 +65,23 @@ To add the native desktop widget, Control-click the wallpaper, choose **Edit Wid
 | Project membership | Items removed on GitHub remain as archived, read-only local copies. Archive to hide a card on both boards. |
 | Status | Uses the project's single-select Status field. Include Todo and any of In progress, Waiting, On staging, Done and Blocked. Unknown or duplicate mappings stop sync. Unset statuses display under To do. A move changes the project field. GitHub automations may take further actions. |
 | Area | Imported as the local tag. |
-| Attachments, target dates, private reasons, waiting contacts, priority, covers and history | Local only. Put details intended for teammates in the shared description. Other custom fields, comments, view filters and manual sort order stay on GitHub. |
+| Attachments, target dates, private reasons, waiting contacts, priority, covers and history | Local only. Put details intended for teammates in the shared description. Edit custom field values, view filters and manual sort order on GitHub. |
 
 While running, Trellis queues local changes for sync and polls GitHub about once a minute. Network failures, access changes or conflicting edits can delay updates. For background sync after quitting, run `./background-sync.sh enable` from the source directory. This installs a per-user LaunchAgent that checks linked projects every minute. Use `./background-sync.sh disable` to remove it. Pause a board before restoring backups or making edits you want to review before sharing. Resuming sync can publish those edits.
+
+## Discussions and activity
+
+![Issue editor with a fictional GitHub discussion](docs/discussion.png)
+
+Cards show a comment count. Open an issue or pull request to read its conversation beside the task editor. The refresh button runs a board sync, including queued edits. New comments appear without replacing your draft. Select the arrow beside a comment to open its permalink, or **Reply on GitHub** to join the conversation. Trellis displays plain text and Markdown source. Inline code review threads stay on GitHub.
+
+Click the bell on the board or in the menu bar dropdown for the last 150 updates in that project. Open a card to clear its unread dot or choose **Mark all read**. The first sync loads prior comments quietly. Subsequent checks flag new comments by others, comment edits and removals, title and description changes, status moves, assignments, archive changes, item additions and removals, issue state and changes to board settings. Trellis also checks timestamps for supported custom fields among the first 30 values per item and the first 100 board fields and views.
+
+Allow Trellis in **System Settings → Notifications** for Mac alerts. Click an alert to open its card. More than three updates together produce one project summary. The background sync option above keeps alerts working after Quit. Notifications can show project names, issue titles, usernames and change summaries. Adjust notification previews in macOS for privacy.
+
+Trellis compares snapshots about once a minute. Changes between checks can be combined or missed if reversed. Your own Trellis pushes and new comments you authored are suppressed. Other edits made directly on GitHub can trigger alerts even when you made them, since the board snapshot does not reliably identify the editor. Activity times reflect detection on this Mac. Comment timestamps come from GitHub.
+
+Comments and activity are stored with your local board and backups. Comment bodies are available via the CLI’s `show` command and are excluded from the Claude session startup summary.
 
 ## Claude Code and privacy
 
@@ -101,7 +115,7 @@ Replace `TASK_ID` with the returned ID and `ATTACHMENT_ID` with a file ID from `
 
 ## Development
 
-The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py`. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled.
+The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py`. Native alerts are in `Notifications.swift`. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled.
 
 ```sh
 /usr/bin/python3 tests/test_trellis.py

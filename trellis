@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Local Trellis store, Claude Code SessionStart hook and command line client."""
 
+import subprocess
 import argparse, contextlib, datetime as dt, fcntl, json, os, shutil, sys, tempfile, uuid
 from pathlib import Path
 
@@ -423,6 +424,8 @@ def import_row(p, r):
 def merge_row(t, r, old, conflicts=None):
     prev = t.get("remote", {})
     if conflicts:
+        # Keep the merge base intact, but still refresh the discussion and activity.
+        prev.update(r["meta"])
         t["conflict"] = gh.values(r)
         return
     t.pop("conflict", None)
@@ -533,6 +536,44 @@ def git_control(a):
                 t["version"] += 1
 
 
+def record_activity(p, entries, task, changes):
+    if not changes:
+        return
+    entries.append(
+        dict(
+            id=uid(),
+            project=p["id"],
+            board=p["name"],
+            task=task["id"] if task else "",
+            title=task["title"] if task else p["github"]["title"],
+            message=" · ".join(changes),
+            at=now(),
+            unread=True,
+        )
+    )
+
+
+def deliver_background(entries):
+    # The installed app owns the macOS notification permission, including after Quit.
+    binary = HOME / "Applications/Trellis.app/Contents/MacOS/Trellis"
+    if (
+        not entries
+        or ROOT != HOME / "Library/Application Support/Trellis"
+        or Path(__file__).resolve().parent != binary.parent.parent / "Resources"
+    ):
+        return
+    try:
+        subprocess.run(
+            [str(binary), "--deliver-activity"],
+            input=json.dumps(entries),
+            text=True,
+            timeout=15,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        print("Notification delivery failed:", error, file=sys.stderr)
+
+
 def sync_board(ident):
     p = get(load()["projects"], ident)
     config = p["github"]
@@ -545,7 +586,9 @@ def sync_board(ident):
             not g["public"] or config["public"],
             "This project became public. Sync paused.",
         )
+        entries = []
         matches = {}
+        changes = {}
         markers = {r["marker"]: r for r in rows.values() if r["marker"]}
         for t in p["tasks"]:
             previous = t.get("remote")
@@ -557,6 +600,7 @@ def sync_board(ident):
                     matches[t["id"]] = (None, t, None)
                     continue
                 r = rows.pop(key)
+                changes[t["id"]] = gh.incoming(t, r, g.get("viewer"))
             else:
                 r = markers.get(t["id"])
                 if r:
@@ -572,6 +616,7 @@ def sync_board(ident):
         with locked() as db:
             dest = get(db["projects"], ident)
             ensure(dest["github"]["id"] == g["id"], "Project connection changed.")
+            record_activity(dest, entries, None, gh.board_changes(config, g))
             dest["github"].update(g, error="")
             for t in dest["tasks"]:
                 if t["id"] not in matches:
@@ -579,14 +624,20 @@ def sync_board(ident):
                 r, old, conflict = matches[t["id"]]
                 if r is None:
                     if not t["remote"].get("removed"):
+                        record_activity(dest, entries, t, ["Removed from board"])
                         t["remote"]["removed"] = True
                         t["archived"] = True
                         t["version"] += 1
                     continue
                 merge_row(t, r, old, conflict)
+                record_activity(dest, entries, t, changes.get(t["id"]))
             for r in rows.values():
-                import_row(dest, r)
+                task = import_row(dest, r)
+                record_activity(dest, entries, task, ["Added to board"])
+            if entries:
+                dest["activity"] = (entries + dest.get("activity", []))[:150]
         write(ROOT / ("sync-" + ident + ".json"), dict(last=now()))
+        return entries
     except Exception as e:
         with locked() as db:
             dest = get(db["projects"], ident)
@@ -594,26 +645,36 @@ def sync_board(ident):
 
 
 def sync_all(ident=None):
+    entries = []
     with (ROOT / "sync.lock").open("a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return
+            return []
         for p in load()["projects"]:
             if p.get("github") and (not ident or ident == p["id"]):
-                sync_board(p["id"])
+                entries.extend(sync_board(p["id"]) or [])
+    return entries
 
 
 def ui(a):
     first_run()
     op = a["op"]
     target = None
+    entries = []
     if op == "link":
         target = link(a)
     elif op in ("pause", "resolve"):
         git_control(a)
     elif op == "sync":
-        sync_all(a.get("project"))
+        entries = sync_all(a.get("project"))
+    elif op == "seen":
+        with locked() as db:
+            p = get(db["projects"], a["project"])
+            ids = set(a["ids"])
+            for entry in p.get("activity", []):
+                if entry["id"] in ids:
+                    entry["unread"] = False
     elif op == "connection":
         connect(bool(a["enabled"]))
     elif op != "read":
@@ -640,6 +701,7 @@ def ui(a):
                 p["github"]["last"] = json.loads(info.read_text())["last"]
             p["github"]["pending"] = gh.pending(p)
             p["github"]["conflicts"] = sum(1 for t in p["tasks"] if t.get("conflict"))
+    db["alerts"] = entries
     db["hook"] = configured()
     print(json.dumps(db))
 
@@ -656,7 +718,7 @@ def main():
                     or dt.datetime.now().timestamp() - last.stat().st_mtime > 50
                     or gh.pending(p)
                 ):
-                    sync_all(p["id"])
+                    deliver_background(sync_all(p["id"]))
         return
     if sys.argv[1:] == ["hook"]:
         try:
@@ -709,7 +771,7 @@ def main():
     if a["op"] == "sync":
         p = current(load())
         ensure(p.get("github"), "No GitHub project linked")
-        sync_all(p["id"])
+        deliver_background(sync_all(p["id"]))
         out = current(load())["github"]
     elif a["op"] in ("list", "show"):
         p = current(load())

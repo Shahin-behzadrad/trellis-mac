@@ -1,6 +1,6 @@
 """GitHub Projects v2 transport. Uses the user's existing GitHub CLI credentials."""
 
-import json, os, re, subprocess
+import hashlib, json, os, re, subprocess
 from pathlib import Path
 
 STATES = {
@@ -98,20 +98,65 @@ def resolve(url):
     return api(query, owner=owner, number=int(number))["owner"]["projectV2"]
 
 
+COMMENT_FIELDS = """totalCount pageInfo{hasNextPage endCursor}
+ nodes{id body createdAt updatedAt url viewerDidAuthor author{login} editor{login}}"""
+MORE_COMMENTS = """query($id:ID!,$cursor:String!){
+ node(id:$id){...on Issue{comments(first:100,after:$cursor){COMMENTS}}
+ ...on PullRequest{comments(first:100,after:$cursor){COMMENTS}}}}""".replace(
+    "COMMENTS", COMMENT_FIELDS
+)
+
 QUERY = """query($id:ID!,$cursor:String){
+ viewer{login}
  node(id:$id){...on ProjectV2{
- id url title public viewerCanUpdate updatedAt
+ id url title public viewerCanUpdate updatedAt shortDescription readme closed
+ fields(first:100){nodes{...on ProjectV2FieldCommon{id name updatedAt}}}
+ views(first:100){nodes{id name updatedAt}}
  field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
  items(first:80,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
   id isArchived
+  fieldValues(first:30){nodes{...on ProjectV2ItemFieldValueCommon{
+    updatedAt field{...on ProjectV2FieldCommon{name}}}}}
   status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{optionId name}}
   area:fieldValueByName(name:"Area"){...on ProjectV2ItemFieldSingleSelectValue{name}}
   content{__typename
    ...on DraftIssue{id title body assignees(first:10){nodes{login}}}
-   ...on Issue{id title body url number assignees(first:10){nodes{login}}}
-   ...on PullRequest{id title body url number assignees(first:10){nodes{login}}}
+   ...on Issue{id title body url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
+   ...on PullRequest{id title body url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
   }
- }}}}}"""
+ }}}}}""".replace("COMMENTS", COMMENT_FIELDS)
+
+
+def discussion(content):
+    page = content.get("comments")
+    result = []
+    if not page:
+        return result
+    expected = page["totalCount"]
+    while True:
+        result.extend(page["nodes"])
+        info = page["pageInfo"]
+        if not info["hasNextPage"]:
+            break
+        page = api(MORE_COMMENTS, id=content["id"], cursor=info["endCursor"])["node"][
+            "comments"
+        ]
+    if len(result) != expected or len({c["id"] for c in result}) != expected:
+        raise ValueError("Discussion changed while loading. Retrying shortly.")
+    return result
+
+
+def metadata(project):
+    # Store only fingerprints of board settings, not the board README or filters.
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+    return {
+        "description": digest([project.get("shortDescription"), project.get("readme")]),
+        "fields": digest(project.get("fields")),
+        "views": digest(project.get("views")),
+        "closed": project.get("closed", False),
+    }
 
 
 def decode(item, opts):
@@ -128,6 +173,14 @@ def decode(item, opts):
     marker = MARKER.search(body)
     meta = dict(
         item=item["id"],
+        comments=discussion(content),
+        issueState=content.get("state"),
+        fields={
+            v["field"]["name"]: v["updatedAt"]
+            for v in item.get("fieldValues", {}).get("nodes", [])
+            if v.get("field", {}).get("name")
+            and v["field"]["name"] not in {"Status", "Area", "Assignees", "Title"}
+        },
         content=content["id"],
         kind=content["__typename"],
         url=content.get("url", ""),
@@ -152,7 +205,8 @@ def fetch(ident, retries=2):
     cursor = None
     rows = {}
     while True:
-        project = api(QUERY, id=ident, cursor=cursor)["node"]
+        response = api(QUERY, id=ident, cursor=cursor)
+        project = response["node"]
         if not project or not project.get("field"):
             raise ValueError(
                 "Project unavailable or missing a single-select Status field."
@@ -179,6 +233,8 @@ def fetch(ident, retries=2):
     return dict(
         id=ident,
         title=project["title"],
+        viewer=response["viewer"]["login"],
+        metadata=metadata(project),
         url=project["url"],
         public=project["public"],
         field=field["id"],
@@ -334,3 +390,68 @@ def reconcile(g, t, r):
         push(g, r, changes)
         r.update(changes)
     return {}
+
+
+def board_changes(before, after):
+    changes = []
+    if before["title"] != after["title"]:
+        changes.append("Renamed board to " + after["title"])
+    if before.get("statusOrder") != after.get("statusOrder"):
+        changes.append("Changed status columns")
+    old, new = before.get("metadata", {}), after.get("metadata", {})
+    for key in ("description", "fields", "views", "closed"):
+        if key in old and old[key] != new.get(key):
+            if key == "closed":
+                changes.append("Closed board" if new[key] else "Reopened board")
+            else:
+                changes.append("Updated board " + key)
+    return changes
+
+
+def incoming(t, row, viewer):
+    """Compare GitHub's last observed state before pushing any Trellis edits."""
+    old, meta = t["remote"], row["meta"]
+    base = t.get("conflict", old["base"])
+    changes = []
+    if old.get("removed"):
+        changes.append("Restored to board")
+    for key in KEYS:
+        if base[key] == row[key] or t[key] == row[key]:
+            continue
+        if key == "status":
+            changes.append(STATES[base[key]] + " → " + STATES[row[key]])
+        elif key == "owners":
+            changes.append("Assigned to " + row[key] if row[key] else "Unassigned")
+        elif key == "archived":
+            changes.append("Archived" if row[key] else "Unarchived")
+        else:
+            changes.append("Edited " + ("description" if key == "notes" else "title"))
+    if old.get("area") != meta.get("area"):
+        changes.append("Changed area")
+    if "issueState" in old and old["issueState"] != meta.get("issueState"):
+        changes.append("State changed to " + str(meta.get("issueState")).lower())
+    if "fields" in old:
+        current = meta.get("fields", {})
+        for key in sorted(old["fields"].keys() | current.keys()):
+            if old["fields"].get(key) != current.get(key):
+                changes.append("Updated " + key)
+    # The first fetch after upgrading establishes a silent baseline.
+    if "comments" in old:
+        prior = {c["id"]: c for c in old["comments"]}
+        for c in meta.get("comments", []):
+            previous = prior.pop(c["id"], None)
+            author = (c["author"] or {}).get("login", "Ghost")
+            if previous is None:
+                if not c["viewerDidAuthor"]:
+                    changes.append("@" + author + " commented")
+            elif previous["body"] != c["body"]:
+                editor = (c.get("editor") or {}).get("login")
+                if not editor or editor != viewer:
+                    changes.append(
+                        ("@" + editor + " edited a comment")
+                        if editor
+                        else "Comment edited"
+                    )
+        if prior:
+            changes.append("Comment removed")
+    return changes

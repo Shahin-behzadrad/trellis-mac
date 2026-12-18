@@ -163,6 +163,71 @@ class Integration(unittest.TestCase):
         self.r = {}
         self.assertTrue(self.sync()["remote"]["removed"])
 
+    def test_discussion_refresh_without_replacing_edits(self):
+        def comment(cid, mine=False):
+            return dict(
+                id=cid, body="Text", author={"login": "alex"}, viewerDidAuthor=mine
+            )
+
+        comments = [comment("old")]
+        self.r["item"]["meta"]["comments"] = comments
+        original = self.sync()
+        self.assertFalse(self.read().get("activity"))
+        comments.append(comment("self", True))
+        self.sync()
+        self.assertFalse(self.read().get("activity"))
+        comments.append(comment("new"))
+        changes = self.m["sync_all"]()
+        self.assertEqual(len(changes), 1)
+        self.assertIn("@alex commented", changes[0]["message"])
+        task = self.sync()
+        self.assertEqual(len(task["remote"]["comments"]), 3)
+        self.assertEqual(task["version"], original["version"])
+        self.assertEqual(len(self.read()["activity"]), 1)
+        comments[-1]["body"] = "Changed"
+        self.assertIn("edited", self.m["sync_all"]()[0]["message"])
+        comments.pop()
+        self.assertIn("removed", self.m["sync_all"]()[0]["message"])
+        with patch("builtins.print"):
+            self.m["ui"](dict(op="seen", project=self.pid, ids=[changes[0]["id"]]))
+        self.assertFalse(self.read()["activity"][-1]["unread"])
+        self.assertTrue(self.read()["activity"][0]["unread"])
+        self.assertFalse(self.calls)
+
+    def test_remote_activity_no_push_echo(self):
+        task = self.sync()
+        self.save(id=task["id"], status="progress")
+        self.assertEqual(self.m["sync_all"](), [])
+        self.r["item"]["status"] = "progress"
+        self.assertEqual(self.m["sync_all"](), [])
+        self.r["item"].update(status="done", notes="Edited", owners="pat")
+        entries = self.m["sync_all"]()
+        self.assertEqual(len(entries), 1)
+        self.assertIn("In progress → Done", entries[0]["message"])
+        self.assertIn("description", entries[0]["message"])
+        self.assertIn("pat", entries[0]["message"])
+        self.assertEqual(self.m["sync_all"](), [])
+        self.g["title"] = "Board renamed"
+        self.assertIn("Renamed board", self.m["sync_all"]()[0]["message"])
+        self.r = {}
+        self.assertIn("Removed", self.m["sync_all"]()[0]["message"])
+        self.assertEqual(self.m["sync_all"](), [])
+
+    def test_comment_pagination(self):
+        def page(ids, more):
+            return dict(
+                nodes=[{"id": i} for i in ids],
+                totalCount=3,
+                pageInfo=dict(hasNextPage=more, endCursor="cursor"),
+            )
+
+        with patch.object(
+            self.gh, "api", return_value={"node": {"comments": page([3], False)}}
+        ) as api:
+            thread = self.gh.discussion(dict(id="issue", comments=page([1, 2], True)))
+            self.assertEqual([c["id"] for c in thread], [1, 2, 3])
+            self.assertEqual(api.call_args.kwargs["cursor"], "cursor")
+
     def test_access_change_stops_writes(self):
         t = self.sync()
         self.save(id=t["id"], title="Private")

@@ -14,6 +14,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var board: NSWindow!, main: WKWebView!, mini: WKWebView!, item: NSStatusItem!
   var last: Date?, settingsStamp: Date?, timer: Timer?, down: NSEvent?
   let attachments = Attachments()
+  let alerts = BoardNotifications()
+  func checkAlerts() {
+    guard connected, main != nil else { return }
+    alerts.checkAccess { state in
+      self.call(self.main, "if (window.alertState) alertState(state)", ["state": state])
+    }
+  }
+  func applicationDidBecomeActive(_ notification: Notification) { checkAlerts() }
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    alerts.open = { [weak self] action in self?.navigate(action) }
+    alerts.center.delegate = alerts
+  }
   let queue = DispatchQueue(label: "trellis.store")
   let githubQueue = DispatchQueue(label: "trellis.github", qos: .utility)
   var connected = false, syncing = false
@@ -127,6 +139,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     guard let id = parts.first, id.count == 10, id.allSatisfy({ $0.isHexDigit }) else { return }
     let task = parts.count > 1 ? parts[1] : ""
     let info: [String: Any] = ["id": id, "task": task == "new" ? "" : task, "add": task == "new"]
+    navigate(info)
+  }
+  func navigate(_ info: [String: Any]) {
     if ready {
       showMain()
       call(main, "openBoard(info)", ["info": info])
@@ -173,7 +188,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
           let boards = projects.filter { $0["hidden"] as? Bool != true }.compactMap {
             $0["github"] as? [String: Any]
           }.filter { $0["paused"] as? Bool != true }
+          let firstConnection = !self.connected && !boards.isEmpty
           self.connected = !boards.isEmpty
+          if firstConnection || network { self.checkAlerts() }
+          if let events = answer["alerts"] as? [[String: Any]], !events.isEmpty {
+            self.alerts.deliver(events)
+          }
           if !network
             && (op == "pause" || op == "resolve"
               || boards.contains(where: {
@@ -213,6 +233,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     case "preview", "reveal":
       if let id = a["id"] as? String { attachments.show(id, reveal: op == "reveal") }
     case "project", "connection", "link", "sync", "pause", "resolve": run(a, v)
+    case "seen": run(a, nil)
+    case "refreshDiscussion":
+      if !syncing, let id = a["project"] as? String { run(["op":"sync","project":id], nil) }
+    case "alertSettings":
+      if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=local.trellis.mac") {
+        NSWorkspace.shared.open(url)
+      }
     case "visit":
       if let raw = a["url"] as? String, let url = URL(string: raw), url.scheme == "https",
         url.host == "github.com"
@@ -334,6 +361,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       }
     }
   #endif
+}
+if CommandLine.arguments.dropFirst().first == "--deliver-activity" {
+  BoardNotifications.background()
 }
 let delegate = App()
 let app = NSApplication.shared

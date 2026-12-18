@@ -1239,3 +1239,105 @@ blockquote {
     display: none;
   }
 }
+
+/* GitHub discussion stays visible while editing the card. */
+dialog:has(.editorSplit) { width: min(940px, 96vw); }
+.editorSplit {
+  display: grid;
+  grid-template-columns: minmax(410px, 1.24fr) minmax(290px, 1fr);
+  min-height: 0;
+  height: min(710px, 91vh - 132px);
+}
+.editorSplit .body, .threadList { min-height: 0; overflow-y: auto; }
+#discussion {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #191a1f;
+  border-left: 1px solid var(--line);
+}
+.threadHead { padding: 17px 20px 2px; color: var(--accent); }
+.threadHead strong { color: var(--text); }
+.threadHead span, .activityTop span {
+  font-size: 12px;
+  padding: 3px 7px;
+  background: #b9a2ff18;
+  border-radius: 6px;
+  color: var(--accent);
+}
+.threadStatus {
+  padding: 0 20px 15px;
+  font-size: 11px;
+  color: var(--sub);
+  border-bottom: 1px solid var(--line);
+}
+.threadList { flex: 1; padding: 0 16px; }
+.comment { padding: 14px 4px; border-bottom: 1px solid var(--line); }
+.comment:last-child { border-bottom: none; }
+.comment strong { font-size: 13px; }
+.comment b {
+  background: #423b61;
+  color: #e0d9ff;
+  font-size: 12px;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.comment p {
+  margin-top: 9px;
+  color: #dedee7;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.comment small, .event small { color: var(--sub); font-size: 11px; }
+.comment small { margin-left: 31px; }
+.reply {
+  color: var(--accent);
+  justify-content: center;
+  font-size: 13px;
+  margin: 12px 18px;
+  padding: 10px;
+  background: #beb0ff0e;
+}
+.noDiscussion {
+  display: grid;
+  justify-items: center;
+  color: var(--sub);
+  gap: 10px;
+  padding: 50px 16px;
+  text-align: center;
+}
+.alerts { padding: 7px 8px; color: var(--sub); font-size: 12px; }
+.hasNews, .newsDot, .event.unread i { background: var(--accent); color: #201d2d; }
+.event i, .newsDot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.activityTop { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.event {
+  align-items: baseline;
+  padding: 14px 7px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  color: var(--sub);
+}
+.event div { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+.event strong { color: #dedee7; }
+.event.unread strong { color: white; }
+.event p { margin: 5px 0; }
+.event.unread p, .commentCount { color: var(--accent); }
+#alert-settings { color: var(--sub); }
+#alert-settings .warn { color: #ffb589; }
+.activityForm button:disabled { opacity: 0.45; cursor: default; }
