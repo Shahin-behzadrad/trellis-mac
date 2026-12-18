@@ -1241,10 +1241,10 @@ blockquote {
 }
 
 /* GitHub discussion stays visible while editing the card. */
-dialog:has(.editorSplit) { width: min(940px, 96vw); }
+dialog:has(.editorSplit) { width: min(1050px, 96vw); }
 .editorSplit {
   display: grid;
-  grid-template-columns: minmax(410px, 1.24fr) minmax(290px, 1fr);
+  grid-template-columns: minmax(396px, 1fr) minmax(0, 1.04fr);
   min-height: 0;
   height: min(710px, 91vh - 132px);
 }
@@ -1271,10 +1271,10 @@ dialog:has(.editorSplit) { width: min(940px, 96vw); }
   color: var(--sub);
   border-bottom: 1px solid var(--line);
 }
-.threadList { flex: 1; padding: 0 16px; }
+.threadList { flex: 1; padding: 0 17px; }
 .comment { padding: 14px 4px; border-bottom: 1px solid var(--line); }
 .comment:last-child { border-bottom: none; }
-.comment strong { font-size: 13px; }
+.comment > .flex strong { font-size: 13px; }
 .comment b {
   background: #423b61;
   color: #e0d9ff;
@@ -1285,16 +1285,6 @@ dialog:has(.editorSplit) { width: min(940px, 96vw); }
   border-radius: 50%;
   display: grid;
   place-items: center;
-}
-.comment p {
-  margin-top: 9px;
-  color: #dedee7;
-  font-size: 13.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-  -webkit-user-select: text;
 }
 .comment small, .event small { color: var(--sub); font-size: 11px; }
 .comment small { margin-left: 31px; }
@@ -1341,3 +1331,112 @@ dialog:has(.editorSplit) { width: min(940px, 96vw); }
 #alert-settings { color: var(--sub); }
 #alert-settings .warn { color: #ffb589; }
 .activityForm button:disabled { opacity: 0.45; cursor: default; }
+
+.noteHeader { justify-content: space-between; }
+.noteModes {
+  display: flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: #131419;
+}
+.noteModes button { color: var(--sub); padding: 5px 9px; font-size: 11.5px; border-radius: 6px; }
+.noteModes [aria-pressed="true"] { color: #e3dcff; background: #39344e; }
+#notesPreview {
+  margin-top: 6px;
+  max-height: clamp(155px, 30vh, 300px);
+  padding: 13px 15px;
+  border-radius: 9px;
+  border: 1px solid #ffffff12;
+  background: #17181d;
+  overflow: auto;
+}
+#notesPreview:focus-visible { outline: 2px solid var(--accent); }
+#notesEditor { font: 12.5px/1.6 ui-monospace, Menlo, monospace; }
+.comment .markdown { margin: 12px 0 4px; }
+.markdown {
+  color: #d7d8e2;
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.markdown :is(p, ul, ol, blockquote, pre, table, hr) { margin: 0 0 0.85em; }
+.markdown p { font: inherit; color: inherit; }
+.markdown strong { font-size: inherit; font-weight: 680; color: #f7f6fc; }
+.markdown :is(h1,h2,h3,h4,h5,h6) {
+  display: block;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  font-size: 14px;
+  margin: 1.25em 0 0.55em;
+  color: #f7f6fc;
+}
+.markdown h1 { font-size: 18px; }
+.markdown h2 { font-size: 16px; }
+.markdown h3 { font-size: 15px; }
+.markdown :is(ul,ol) { padding-inline-start: 1.45em; }
+.markdown ul { list-style-type: disc; }
+.markdown ul ul { list-style-type: circle; }
+.markdown li {
+  list-style: inherit;
+  display: list-item;
+  color: inherit;
+  margin: 0.35em 0;
+  padding-inline-start: 0.11em;
+}
+.markdown li::marker { color: #ac9bf4; font-weight: 550; }
+.markdown li :is(ul,ol) { margin: 0.35em 0 0.65em; }
+.markdown li.mdTask { list-style: none; position: relative; }
+.markdown li.mdTask::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1.35em;
+  top: 0.32em;
+  display: grid;
+  place-content: center;
+  width: 1em;
+  height: 1em;
+  border-radius: 4px;
+  border: 1.25px solid #9494a9;
+}
+.markdown li.mdTask.checked::before {
+  content: "✓";
+  font-weight: 750;
+  background: #76d9b2;
+  border-color: #76d9b2;
+  color: #14251e;
+}
+.markdown code {
+  font: 0.9em/1.5 ui-monospace, Menlo, monospace;
+  color: #e0d4ff;
+  background: #b7a3ff17;
+  padding: 0.12em 0.32em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.markdown pre {
+  padding: 12px;
+  background: #101115;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+  tab-size: 2;
+}
+.markdown pre code { color: #dfdfea; padding: 0; background: none; }
+.markdown .mdRaw { white-space: pre-wrap; }
+.markdown blockquote {
+  white-space: normal;
+  color: #bdbbce;
+  padding: 8px 12px;
+  border-color: #8d7ecd;
+}
+.markdown table { display: block; overflow: auto; border-collapse: collapse; }
+.markdown :is(th,td) { padding: 5px 8px; border: 1px solid #ffffff28; }
+.markdown th { background: #ffffff0a; }
+.markdown hr { border: 0; border-top: 1px solid #ffffff24; }
+.markdown a { color: #b0c9ff; text-decoration: underline; text-underline-offset: 3px; }
+.markdown a:hover { color: white; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child, .markdown :is(li,blockquote) > :last-child { margin-bottom: 0; }

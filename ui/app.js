@@ -426,13 +426,14 @@ function drawDiscussion() {
         '</b><strong class="cut">@' + esc(author) + '</strong><div class="grow"></div>' +
         small("comment/" + i, "open", "Open comment on GitHub") +
         '</div><small>' + stamp(c.createdAt) + (c.updatedAt !== c.createdAt ? " · edited" : "") +
-        '</small><p dir="auto">' + esc(c.body) + '</p></div>';
+        '</small><div class="markdown" dir="auto">' +
+        renderMarkdown(c.body, task.remote.url) + '</div></div>';
     }).join("") : '<div class="noDiscussion">' + icon("chat",24) +
       '<strong>' + (comments ? "No comments yet" : "Waiting for GitHub sync") +
       '</strong></div>') +
     '</div>' + button("issue/" + task.id, "open", "Reply on GitHub", "reply");
   const list = panel.querySelector(".threadList");
-  const atBottom = !list || list.scrollHeight - list.scrollTop - list.clientHeight < 12;
+  const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 12;
   const top = list?.scrollTop || 0;
   if (editing.thread === html) return;
   editing.thread = html;
@@ -977,6 +978,20 @@ function newTask(status = "todo") {
     else projectForm();
   }
 }
+function notesMode(preview) {
+  const editor = $("#notesEditor");
+  const rendered = $("#notesPreview");
+  const mode = preview ? "preview" : "write";
+  for (const tab of modal.querySelectorAll(".noteModes button")) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.act === "notes/" + mode));
+  }
+  editor.hidden = preview;
+  rendered.hidden = !preview;
+  if (preview) {
+    rendered.innerHTML = renderMarkdown(editor.value, editing.t.remote?.url) ||
+      '<span class="quiet">Nothing to preview yet</span>';
+  }
+}
 function taskForm(id, status) {
   const t = id
     ? p.tasks.find((x) => x.id === id)
@@ -1049,11 +1064,13 @@ function taskForm(id, status) {
             .join("") +
           "</datalist>"
         : "") +
-      "<label>" +
+      '<div class="noteArea"><div class="flex noteHeader"><label for="notesEditor">' +
       (p.github ? "GitHub description · Shared" : "Notes") +
-      '<textarea name="notes" rows="5" maxlength="65536" placeholder="Context, acceptance criteria, links and decisions…">' +
+      '</label><div class="noteModes">' +
+      button("notes/write", "", "Write") + button("notes/preview", "", "Preview") +
+      '</div></div><textarea id="notesEditor" name="notes" rows="5" maxlength="65536" placeholder="Context, acceptance criteria, links and decisions…">' +
       esc(t.notes) +
-      "</textarea></label>" +
+      '</textarea><div id="notesPreview" class="markdown" dir="auto" tabindex="0" hidden></div></div>' +
       '<div class="attachments"><div class="filetools">' +
       button("chooseFiles", "clip", "Attach files") +
       button("pasteFiles", "paste", "Paste") +
@@ -1127,6 +1144,7 @@ function taskForm(id, status) {
       submit(id ? "Save changes" : "Create task"),
     "taskform",
   );
+  notesMode(Boolean(p.github && t.notes?.trim()));
   if (t.remote?.url) {
     const body = modal.querySelector(".body");
     const split = document.createElement("div");
@@ -1398,6 +1416,7 @@ modal.oncancel = (e) => {
 };
 document.addEventListener("click", (e) => {
   let target = e.target.closest("[data-act]");
+  if (target?.dataset.act === "markdownLink") e.preventDefault();
   if (!target || pending) return;
   let [a, id] = target.dataset.act.split("/");
   if (widget && ["open", "new", "task"].includes(a)) {
@@ -1405,6 +1424,13 @@ document.addEventListener("click", (e) => {
     return;
   }
   switch (a) {
+    case "markdownLink":
+      send("markdownLink", {url: target.href});
+      break;
+    case "notes":
+      notesMode(id === "preview");
+      if (id === "write") $("#notesEditor").focus();
+      break;
     case "activity":
       if (widget) send("open", {id:p.id, activity:true});
       else showActivity();

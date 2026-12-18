@@ -73,7 +73,9 @@ While running, Trellis queues local changes for sync and polls GitHub about once
 
 ![Issue editor with a fictional GitHub discussion](docs/discussion.png)
 
-Cards show a comment count. Open an issue or pull request to read its conversation beside the task editor. The refresh button runs a board sync, including queued edits. New comments appear without replacing your draft. Select the arrow beside a comment to open its permalink, or **Reply on GitHub** to join the conversation. Trellis displays plain text and Markdown source. Inline code review threads stay on GitHub.
+Cards show a comment count. Open an issue or pull request to read its conversation beside the task editor. The refresh button runs a board sync, including queued edits. New comments appear without replacing your draft. Select the arrow beside a comment to open its permalink, or **Reply on GitHub** to join the conversation. Inline code review threads stay on GitHub.
+
+Comments render Markdown locally, including headings, bold text, nested lists, checklists, code, tables, quotes and issue references. Existing GitHub descriptions open in **Preview**. Choose **Write** to edit the Markdown source, including task checkboxes, and **Preview** to check your draft. Both modes save the same source text. Raw HTML is shown as text and linked images open on request. Trellis asks before opening web links outside GitHub.
 
 Click the bell on the board or in the menu bar dropdown for the last 150 updates in that project. Open a card to clear its unread dot or choose **Mark all read**. The first sync loads prior comments quietly. Subsequent checks flag new comments by others, comment edits and removals, title and description changes, status moves, assignments, archive changes, item additions and removals, issue state and changes to board settings. Trellis also checks timestamps for supported custom fields among the first 30 values per item and the first 100 board fields and views.
 
@@ -115,13 +117,14 @@ Replace `TASK_ID` with the returned ID and `ATTACHMENT_ID` with a file ID from `
 
 ## Development
 
-The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py`. Native alerts are in `Notifications.swift`. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled.
+The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py`. Native alerts are in `Notifications.swift`. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
 
 ```sh
 /usr/bin/python3 tests/test_trellis.py
 /usr/bin/python3 tests/test_github.py
 ./tests/widget.sh
 xcrun swift tests/ColumnOrder.swift
+xcrun swift tests/Markdown.swift
 ./build.sh build/Trellis.app
 ```
 

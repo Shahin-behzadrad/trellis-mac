@@ -240,6 +240,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=local.trellis.mac") {
         NSWorkspace.shared.open(url)
       }
+    case "markdownLink":
+      guard v === main, let raw = a["url"] as? String, let url = URL(string: raw),
+        ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+        let host = url.host, !host.isEmpty, url.user == nil, url.password == nil
+      else { return }
+      if host.lowercased() == "github.com" && url.scheme == "https" {
+        NSWorkspace.shared.open(url)
+      } else {
+        let prompt = NSAlert()
+        prompt.messageText = "Open link in your browser?"
+        prompt.informativeText = url.absoluteString
+        prompt.addButton(withTitle: "Open")
+        prompt.addButton(withTitle: "Cancel")
+        prompt.beginSheetModal(for: board) { response in
+          if response == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+        }
+      }
     case "visit":
       if let raw = a["url"] as? String, let url = URL(string: raw), url.scheme == "https",
         url.host == "github.com"
