@@ -89,7 +89,9 @@ struct TrellisUpdate {
 
   static func check(current: String, known: TrellisUpdate? = nil) async throws -> TrellisUpdate? {
     // Poll the public permalink without loading the release page or using the REST API quota.
-    let latest = URL(string: "https://github.com/\(repository)/releases/latest")!
+    // Share a cache key within each polling window so an older redirect cannot linger.
+    let window = Int(Date().timeIntervalSince1970 / pollInterval)
+    let latest = URL(string: "https://github.com/\(repository)/releases/latest?check=\(window)")!
     var probe = request(to: latest)
     probe.httpMethod = "HEAD"
     let (_, reply) = try await URLSession.shared.data(for: probe, delegate: StopAtRedirect())
