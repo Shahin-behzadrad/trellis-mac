@@ -22,7 +22,9 @@ This builds and locally signs the app, installs it in `~/Applications`, and open
 
 ### Update Trellis
 
-Starting with 1.5.0, Trellis checks the public GitHub releases for this repository at launch and every four hours while running. This works even with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
+Trellis 1.5.2 and later check for releases at launch and about every 30 seconds while running. After connection failures, checks back off and resume automatically. This works with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
+
+Versions 1.5.0 and 1.5.1 check every four hours. Quit and reopen Trellis to check immediately from either version.
 
 The app folder must be writable. To update older builds or rebuild from source, quit Trellis, run `git pull --ff-only` and rerun `./install.sh`.
 
@@ -32,6 +34,8 @@ The app folder must be writable. To update older builds or rebuild from source, 
 2. **New task** opens the editor. Give it a date or use **Next year** to pick January 1 of the following year. The **Roadmap** groups work by target month. Dates are planning aids. They never trigger implementation or reminders.
 3. Drag between **To do**, **In progress**, **Waiting**, **On staging**, **Done** and **Blocked**. Waiting requires a person and a reason. Blocked requires a reason. Open a card for notes, history, status reasons and cover art. Archive completed work to omit it from the handoff.
 4. **Claude Code → Enable hook** opts in to the handoff. Start a new session in a linked folder. Try “Show the Trellis tasks waiting for review. Which ones are planned for next year?” In an existing session, ask Claude to run the list command below.
+
+To personalize a board, open **Project settings → Choose picture** and save. The picture appears in the sidebar, board header, menu bar board and desktop widget. Use **Change picture** or **Remove** to switch pictures or return to the project’s initial. Trellis keeps a small copy with the local board data.
 
 ## Use multiple Claude Code accounts
 

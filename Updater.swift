@@ -3,6 +3,19 @@ import CryptoKit
 
 struct TrellisUpdate {
   private static let repository = "Shahin-behzadrad/trellis-mac"
+  static let pollInterval: TimeInterval = 30
+
+  private final class StopAtRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+      _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) { completionHandler(nil) }
+  }
+
+  struct RateLimited: Error {
+    let retryAfter: Date
+  }
+
   private struct Release: Decodable {
     struct Asset: Decodable {
       let name: String
@@ -18,12 +31,23 @@ struct TrellisUpdate {
   let digest: String
   let size: Int
 
+  private static func stableVersion(_ tag: String) -> String? {
+    guard tag.wholeMatch(of: #/v[0-9]+\.[0-9]+\.[0-9]+/#) != nil else { return nil }
+    return String(tag.dropFirst())
+  }
+
+  static func releaseVersion(at url: URL) -> String? {
+    guard url.scheme == "https", url.host == "github.com",
+      url.deletingLastPathComponent().path == "/\(repository)/releases/tag"
+    else { return nil }
+    return stableVersion(url.lastPathComponent)
+  }
+
   static func available(_ data: Data, current: String) throws -> TrellisUpdate? {
     let release = try JSONDecoder().decode(Release.self, from: data)
     guard !release.draft, !release.prerelease,
-      release.tag_name.wholeMatch(of: #/v[0-9]+\.[0-9]+\.[0-9]+/#) != nil
+      let version = stableVersion(release.tag_name)
     else { return nil }
-    let version = String(release.tag_name.dropFirst())
     let name = "Trellis-\(version)-arm64.zip"
     guard version.compare(current, options: .numeric) == .orderedDescending,
       let asset = release.assets.first(where: { $0.name == name }),
@@ -35,20 +59,54 @@ struct TrellisUpdate {
     return TrellisUpdate(version: version, url: url, digest: digest, size: asset.size)
   }
 
-  private static func fetch(_ url: URL) async throws -> Data {
+  private static func request(to url: URL) -> URLRequest {
     var request = URLRequest(
       url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
     request.setValue("Trellis-Mac", forHTTPHeaderField: "User-Agent")
-    let (data, response) = try await URLSession.shared.data(for: request)
-    guard (response as? HTTPURLResponse)?.statusCode == 200,
-      response.url?.scheme == "https"
+    return request
+  }
+
+  private static func checkRateLimit(_ response: HTTPURLResponse) throws {
+    guard response.statusCode == 403 || response.statusCode == 429 else { return }
+    let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 60
+    var retryAfter = Date().addingTimeInterval(max(60, wait))
+    if response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0",
+      let reset = response.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(TimeInterval.init)
+    {
+      retryAfter = max(retryAfter, Date(timeIntervalSince1970: reset + 1))
+    }
+    throw RateLimited(retryAfter: retryAfter)
+  }
+
+  private static func fetch(_ url: URL) async throws -> Data {
+    let (data, response) = try await URLSession.shared.data(for: request(to: url))
+    guard let response = response as? HTTPURLResponse, response.url?.scheme == "https"
     else { throw URLError(.badServerResponse) }
+    try checkRateLimit(response)
+    guard response.statusCode == 200 else { throw URLError(.badServerResponse) }
     return data
   }
 
-  static func check(current: String) async throws -> TrellisUpdate? {
-    let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
-    return try available(await fetch(latest), current: current)
+  static func check(current: String, known: TrellisUpdate? = nil) async throws -> TrellisUpdate? {
+    // Poll the public permalink without loading the release page or using the REST API quota.
+    let latest = URL(string: "https://github.com/\(repository)/releases/latest")!
+    var probe = request(to: latest)
+    probe.httpMethod = "HEAD"
+    let (_, reply) = try await URLSession.shared.data(for: probe, delegate: StopAtRedirect())
+    guard let response = reply as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+    try checkRateLimit(response)
+    guard (300...399).contains(response.statusCode),
+      let location = response.value(forHTTPHeaderField: "Location"),
+      let destination = URL(string: location, relativeTo: latest)?.absoluteURL
+    else { throw URLError(.badServerResponse) }
+    guard let version = releaseVersion(at: destination),
+      version.compare(current, options: .numeric) == .orderedDescending
+    else { return nil }
+    if known?.version == version { return known }
+    let metadata = URL(string: "https://api.github.com/repos/\(repository)/releases/tags/v\(version)")!
+    guard let update = try available(await fetch(metadata), current: current), update.version == version
+    else { throw URLError(.badServerResponse) }
+    return update
   }
 
   func verify(_ data: Data) throws {

@@ -19,6 +19,7 @@ const colors = [
   "#d4db8b",
 ];
 const icons = {
+  image: "M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h.1",
   chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z",
   bell: "M6 9a6 6 0 1 1 12 0c0 6 3 6 3 8H3c0-2 3-2 3-8Zm4 11a2 2 0 0 0 4 0M12 1v2",
   github:
@@ -242,13 +243,19 @@ function toast(text) {
   timeout = setTimeout(() => (e.className = ""), 3200);
 }
 function projectMark(x) {
+  const picture = projectPictureImage(x.picture);
   return (
     '<span class="mark" style="--c:' +
     colors[x.color] +
     '">' +
-    esc(x.name[0].toUpperCase()) +
+    (picture || esc(x.name[0].toUpperCase())) +
     "</span>"
   );
+}
+function projectPictureImage(picture) {
+  return picture && /^[A-Za-z0-9+/]+={0,2}$/.test(picture)
+    ? '<img alt="" src="data:image/png;base64,' + picture + '">'
+    : "";
 }
 function demo(x) {
   return x.demo ? '<span class="demo">Demo</span>' : "";
@@ -1294,11 +1301,33 @@ function updateStatus() {
       f.person.value = "";
   }
 }
+function projectPictureControls(picture) {
+  return '<span class="picturePreview">' + (projectPictureImage(picture) || icon("image", 22)) +
+    '</span><div class="pictureActions"><span>Project picture</span><div class="flex">' +
+    button("chooseProjectPicture", "", picture ? "Change picture" : "Choose picture", "secondary") +
+    (picture ? button("removeProjectPicture", "", "Remove") : "") + "</div></div>";
+}
+function projectPicturePicked(token, picture, error) {
+  if (!modal.open || editing?.kind !== "project" || editing.pictureRequest !== token) return;
+  delete editing.pictureRequest;
+  modal.querySelector('[type="submit"]').disabled = false;
+  modal.querySelector('[data-act="chooseProjectPicture"]').disabled = false;
+  const remove = modal.querySelector('[data-act="removeProjectPicture"]');
+  if (remove) remove.disabled = false;
+  if (picture !== null) {
+    editing.picture = picture;
+    $("#projectPicture").innerHTML = projectPictureControls(picture);
+  }
+  if (error) toast(error);
+  modal.querySelector('[data-act="chooseProjectPicture"]').focus();
+}
 function projectForm(x) {
   editing = { kind: "project", id: x?.id, rev: db.rev };
   dialog(
     x ? "Project settings" : "New project",
     field("Project name", "name", x?.name, 60, "required") +
+      '<div id="projectPicture" class="projectPicture">' +
+      projectPictureControls(x?.picture) + "</div>" +
       '<label>Project color</label><div class="colors">' +
       colors
         .map(
@@ -1447,6 +1476,8 @@ modal.onsubmit = (e) => {
     return;
   }
   if (editing.kind === "project") {
+    if (editing.pictureRequest) return;
+    if (editing.picture !== undefined) data.picture = editing.picture;
     commit("project", {
       ...data,
       id: editing.id || "",
@@ -1622,6 +1653,21 @@ document.addEventListener("click", (e) => {
       break;
     case "settings":
       projectForm(p);
+      break;
+    case "chooseProjectPicture": {
+      if (editing?.kind !== "project" || editing.pictureRequest) break;
+      editing.pictureRequest = crypto.randomUUID();
+      target.disabled = true;
+      modal.querySelector('[type="submit"]').disabled = true;
+      const remove = modal.querySelector('[data-act="removeProjectPicture"]');
+      if (remove) remove.disabled = true;
+      send("chooseProjectPicture", {token: editing.pictureRequest});
+      break;
+    }
+    case "removeProjectPicture":
+      editing.picture = "";
+      $("#projectPicture").innerHTML = projectPictureControls("");
+      modal.querySelector('[data-act="chooseProjectPicture"]').focus();
       break;
     case "create":
       projectForm();

@@ -202,6 +202,12 @@ nav {
   color: var(--c);
   font-weight: 700;
   font-size: 13px;
+  overflow: hidden;
+}
+.mark img, .picturePreview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .demo {
   color: var(--sub);
@@ -726,6 +732,30 @@ footer {
 .pair {
   display: flex;
   gap: 14px;
+}
+.projectPicture {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.picturePreview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--sub);
+  background: #141519;
+}
+.pictureActions > span {
+  display: block;
+  margin-bottom: 5px;
+  color: #c0bfca;
+  font-size: 12px;
+  font-weight: 550;
 }
 .target {
   align-items: end;

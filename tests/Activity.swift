@@ -45,13 +45,36 @@ final class ActivityCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       check(find(".event").innerText.includes("@andrew") && find(".event").innerText.includes("@sam"),
         "Separate senders for combined changes");
       find('[data-act="readAll"]').click();
+      find('#modal [data-act="cancel"]').click();
+      find('[data-act="settings"]').click();
+      find('[data-act="chooseProjectPicture"]').click();
+      check(find('button[type="submit"]').disabled, "Wait for the picture picker");
+      const picture = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAO0lEQVR4nO3BMQEAAADCoPVPbQhfoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgNcAkGAAAR9NKNUAAAAASUVORK5CYII=";
+      projectPicturePicked("old", picture, "");
+      check(!find('.picturePreview img'), "Ignore a stale picker result");
+      projectPicturePicked(editing.pictureRequest, picture, "");
+      check(find('.picturePreview img') && !find('button[type="submit"]').disabled, "Show selected preview");
+      find('button[type="submit"]').click();
+      receive({rev:3, projects:[{...project,picture}]}, true);
+      check(find('nav .mark img') && find('.crumb .mark img'), "Use the saved picture on the board");
+      find('[data-act="settings"]').click();
+      find('[data-act="removeProjectPicture"]').click();
+      check(!find('.picturePreview img'), "Clear the preview on removal");
+      find('button[type="submit"]').click();
+      receive({rev:4, projects:[project]}, true);
+      check(find('.crumb .mark').textContent === "S", "Use the initial after removal");
       return true;
       """#
     view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
       if case .failure(let error) = result { print(error as NSError); exit(1) }
-      precondition(self.messages.compactMap { $0["op"] as? String } == ["installUpdate", "seen"])
-      precondition(self.messages.last?["ids"] as? [String] == ["1"])
-      print("Passed activity, filtered read receipts and update button checks")
+      let messages = self.messages.filter { $0["op"] as? String != "endFiles" }
+      precondition(messages.compactMap { $0["op"] as? String } == [
+        "installUpdate", "seen", "chooseProjectPicture", "project", "project",
+      ])
+      precondition(messages[1]["ids"] as? [String] == ["1"])
+      precondition((messages[3]["picture"] as? String)?.hasPrefix("iVBORw0") == true)
+      precondition(messages[4]["picture"] as? String == "")
+      print("Passed live update button, project picture, activity and read receipt checks")
       exit(0)
     }
   }

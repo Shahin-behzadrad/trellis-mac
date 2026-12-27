@@ -44,6 +44,35 @@ final class Attachments {
       ?? []
   }
 
+  private static func imageThumbnail(_ url: URL, maxSize: Int) -> CGImage? {
+    let options = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxSize,
+    ] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+  }
+
+  static func projectPicture(_ url: URL) -> Data? {
+    let size = 96
+    guard let image = imageThumbnail(url, maxSize: 512) else { return nil }
+    let side = min(image.width, image.height)
+    let square = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2,
+                        width: side, height: side)
+    guard let cropped = image.cropping(to: square),
+      let context = CGContext(
+        data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+    context.clear(bounds)
+    context.interpolationQuality = .high
+    context.draw(cropped, in: bounds)
+    guard let picture = context.makeImage() else { return nil }
+    return NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])
+  }
+
   func clear() {
     (host?.main as? FileWebView)?.acceptFiles = nil
     preview?.close()
@@ -185,14 +214,7 @@ final class Attachments {
     else { return }
     let token = session
     DispatchQueue.global(qos: .utility).async {
-      let opts =
-        [
-          kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceCreateThumbnailWithTransform: true,
-          kCGImageSourceThumbnailMaxPixelSize: 180,
-        ] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-        let img = CGImageSourceCreateThumbnailAtIndex(source, 0, opts),
+      guard let img = Self.imageThumbnail(url, maxSize: 180),
         let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
       else { return }
       DispatchQueue.main.async { [weak self] in

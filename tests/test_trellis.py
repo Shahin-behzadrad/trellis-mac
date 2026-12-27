@@ -171,6 +171,23 @@ class TrellisTest(unittest.TestCase):
             list(tasks.map(lambda i: self.call("add", "Task " + str(i)), range(12)))
         self.assertEqual(len(self.call("list")), 12)
 
+    def test_project_picture_survives_other_edits_and_can_be_removed(self):
+        picture = (
+            "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAO0lEQVR4nO3BMQEAAADCoPVP"
+            "bQhfoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgNcAkGAAAR9NKNUAAAAASUVORK5CYII="
+        )
+        data = self.ui(op="read")
+        project = next(p for p in data["projects"] if p["name"] == "Sample")
+        request = dict(op="project", id=project["id"], name="Sample", path=str(self.repo))
+        updated = self.ui(**request, rev=data["rev"], picture=picture)
+        self.assertEqual(updated["projects"][1]["picture"], picture)
+        invalid = self.ui(**request, rev=updated["rev"], picture="<svg>")
+        self.assertEqual(invalid["error"], "Invalid project picture")
+        archived = self.ui(**request, rev=updated["rev"], hidden=True)
+        self.assertEqual(archived["projects"][1]["picture"], picture)
+        restored = self.ui(**request, rev=archived["rev"], picture="")
+        self.assertNotIn("picture", restored["projects"][1])
+
     def test_attachments(self):
         image = self.repo / "my screenshot.png"
         document = self.repo / "case notes.txt"

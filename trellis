@@ -2,7 +2,7 @@
 """Local Trellis store, Claude Code SessionStart hook and command line client."""
 
 import subprocess
-import argparse, contextlib, datetime as dt, fcntl, json, os, shlex, shutil, sys, tempfile, uuid
+import argparse, base64, contextlib, datetime as dt, fcntl, json, os, shlex, shutil, sys, tempfile, uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -104,6 +104,20 @@ def match(db, cwd):
             return p if not p.get("hidden") else None
 
 
+def project_picture(picture):
+    ensure(isinstance(picture, str) and len(picture) <= 64 * 1024, "Invalid project picture")
+    try:
+        data = base64.b64decode(picture, validate=True)
+    except ValueError:
+        raise ValueError("Invalid project picture") from None
+    # ImageIO produces a square 96px PNG. Accept just that format in the store.
+    ensure(
+        data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00`\x00\x00\x00`"),
+        "Invalid project picture",
+    )
+    return picture
+
+
 def project(db, a):
     path = a.get("path", "").strip()
     if path:
@@ -139,6 +153,11 @@ def project(db, a):
             p["claudeProfile"] = profile
         else:
             p.pop("claudeProfile", None)
+    if "picture" in a:
+        if a["picture"] == "":
+            p.pop("picture", None)
+        else:
+            p["picture"] = project_picture(a["picture"])
     return p
 
 

@@ -1,4 +1,5 @@
 import AppIntents
+import AppKit
 import Darwin
 import SwiftUI
 import WidgetKit
@@ -48,6 +49,7 @@ struct Project: Decodable {
   let id, name: String
   let hidden: Bool
   let demo: Bool?
+  var picture: String? = nil
   struct GitHub: Decodable { let options: [String: String] }
   var github: GitHub? = nil
   var statuses: [String] {
@@ -226,6 +228,15 @@ struct BoardWidget: View {
   }
   var large: Bool { family == .systemLarge }
   var accent: Color { Color(red: 0.76, green: 0.71, blue: 1) }
+  @ViewBuilder func projectPicture(_ p: Project, size: CGFloat) -> some View {
+    if let picture = p.picture, let data = Data(base64Encoded: picture),
+      let image = NSImage(data: data)
+    {
+      Image(nsImage: image).resizable().scaledToFill()
+        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4))
+        .accessibilityHidden(true)
+    }
+  }
   func statusName(_ key: String) -> String { Store.titles[Store.filters.firstIndex(of: key) ?? 0] }
   @ViewBuilder func pageControls(_ page: Int, _ pages: Int) -> some View {
     if pages > 1 {
@@ -265,6 +276,7 @@ struct BoardWidget: View {
         HStack(spacing: 8) {
           Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(
             selected ? accent : Color.secondary)
+          if let x { projectPicture(x, size: 19) }
           Text(x?.name ?? statusName(key)).lineLimit(1)
           Spacer()
           Text(String(total)).foregroundStyle(.secondary).monospacedDigit()
@@ -290,7 +302,8 @@ struct BoardWidget: View {
     HStack(spacing: 6) {
       Button(intent: TrellisAction("projects", p.id)) {
         HStack(spacing: 5) {
-          Image(systemName: "rectangle.split.3x1.fill").foregroundStyle(accent)
+          if p.picture != nil { projectPicture(p, size: 22) }
+          else { Image(systemName: "rectangle.split.3x1.fill").foregroundStyle(accent) }
           Text(p.name).font(.system(size: 16, weight: .bold, design: .rounded)).lineLimit(1)
           Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
             .foregroundStyle(accent)

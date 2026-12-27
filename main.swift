@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 import WidgetKit
 
@@ -32,6 +33,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   private var update: TrellisUpdate?
   private var checkingUpdate = false, installing = false
   private var nextCheck = Date.distantPast
+  private var updateRetry = TrellisUpdate.pollInterval
 
   func showUpdate(_ error: String = "") {
     guard ready else { return }
@@ -47,14 +49,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     Task { @MainActor in
       defer { checkingUpdate = false }
       do {
-        let latest = try await TrellisUpdate.check(current: current)
-        nextCheck = Date().addingTimeInterval(4 * 3600)
+        let latest = try await TrellisUpdate.check(current: current, known: update)
+        nextCheck = Date().addingTimeInterval(TrellisUpdate.pollInterval)
+        updateRetry = TrellisUpdate.pollInterval
         if !installing, latest?.version != update?.version {
           update = latest
           showUpdate()
         }
       } catch {
-        nextCheck = Date().addingTimeInterval(15 * 60)
+        updateRetry = min(updateRetry * 2, 15 * 60)
+        nextCheck = max(
+          Date().addingTimeInterval(updateRetry),
+          (error as? TrellisUpdate.RateLimited)?.retryAfter ?? .distantPast)
       }
     }
   }
@@ -127,7 +133,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       }
       return e
     }
-    timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+    let refresh = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
       guard let s = self, !s.installing else { return }
       #if !TEST
         s.checkForUpdates()
@@ -144,6 +150,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         s.read()
       }
     }
+    timer = refresh
+    RunLoop.main.add(refresh, forMode: .common)
     showMain()
 
     #if TEST
@@ -210,6 +218,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
   }
   func read() { run(["op": "read"], nil) }
+  func chooseProjectPicture(_ token: String, in view: WKWebView) {
+    let picker = NSOpenPanel()
+    picker.canChooseDirectories = false
+    picker.allowedContentTypes = [.image]
+    picker.prompt = "Choose picture"
+    func finish(_ picture: String?, _ error: String = "") {
+      let value = picture.map { $0 as Any } ?? NSNull()
+      call(view, "projectPicturePicked(token,picture,error)",
+           ["token": token, "picture": value, "error": error])
+    }
+    picker.beginSheetModal(for: board) { response in
+      guard response == .OK, let url = picker.url else { finish(nil); return }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let picture = Attachments.projectPicture(url)?.base64EncodedString()
+        DispatchQueue.main.async {
+          finish(picture, picture == nil ? "Trellis could not read this image." : "")
+        }
+      }
+    }
+  }
   func openClaude(_ project: String, in view: WKWebView) {
     let workspace = NSWorkspace.shared
     guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
@@ -325,6 +353,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     case "beginFiles": if v === main { attachments.begin(a, app: self) }
     case "endFiles": attachments.clear()
     case "chooseFiles": attachments.choose()
+    case "chooseProjectPicture":
+      if v === main, let token = a["token"] as? String { chooseProjectPicture(token, in: v) }
     case "pasteFiles":
       if !attachments.paste() { attachments.alert("Copy a screenshot or file first.") }
     case "preview", "reveal":
