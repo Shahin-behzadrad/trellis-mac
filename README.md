@@ -26,6 +26,8 @@ Trellis 1.5.3 and later check for releases at launch and about every 30 seconds 
 
 Starting with 1.5.4, choose **Trellis → Check for Updates…** to check immediately and see the result. Use **Update** on the board when you’re ready to install a release.
 
+In 1.5.5 and later, you can also click the **Trellis** logo and version below **Manage projects** in the sidebar and choose **Check for Updates…**.
+
 Versions 1.5.0 and 1.5.1 check every four hours. Quit and reopen Trellis to check immediately from either version.
 
 The app folder must be writable. To update older builds or rebuild from source, quit Trellis, run `git pull --ff-only` and rerun `./install.sh`.

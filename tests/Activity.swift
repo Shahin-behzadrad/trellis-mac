@@ -24,6 +24,25 @@ final class ActivityCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       const project = {id:"p", name:"Sample", github:{title:"Example",last:"2026-01-01",
         options:{todo:"a"}}, color:0, tasks:[], activity};
       receive({rev:1, projects:[project]},false);
+      updateState("", false, "", "1.5.5");
+      const manage = find('.foot [data-act="manage"]');
+      check(manage.nextElementSibling.id === "appMenu" && find(".appIdentity .logo") &&
+        find(".appIdentity .appVersion").textContent === "1.5.5", "Sidebar identity below Manage projects");
+      check(!find("#appMenu").open, "App menu starts closed");
+      find("#appIdentity").click();
+      check(find("#appMenu").open, "Open the app popover");
+      find('[data-act="checkForUpdates"]').focus();
+      receive({rev:1, projects:[project]},false);
+      check(find("#appMenu").open && document.activeElement.dataset.act === "checkForUpdates",
+        "Keep the popover and focus during a board refresh");
+      document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+      check(!find("#appMenu").open && document.activeElement.id === "appIdentity", "Dismiss and restore focus");
+      find("#appIdentity").click();
+      find(".sidehead").click();
+      check(!find("#appMenu").open, "Dismiss when clicking outside");
+      find("#appIdentity").click();
+      find('[data-act="checkForUpdates"]').click();
+      check(!find("#appMenu").open, "Close the popover when requesting a check");
       check(!find(".appUpdate"), "No update when current");
       updateState("1.10.0", false);
       check(find("aside .appUpdate").title.includes("1.10.0"), "Update in sidebar");
@@ -69,12 +88,12 @@ final class ActivityCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       if case .failure(let error) = result { print(error as NSError); exit(1) }
       let messages = self.messages.filter { $0["op"] as? String != "endFiles" }
       precondition(messages.compactMap { $0["op"] as? String } == [
-        "installUpdate", "seen", "chooseProjectPicture", "project", "project",
+        "checkForUpdates", "installUpdate", "seen", "chooseProjectPicture", "project", "project",
       ])
-      precondition(messages[1]["ids"] as? [String] == ["1"])
-      precondition((messages[3]["picture"] as? String)?.hasPrefix("iVBORw0") == true)
-      precondition(messages[4]["picture"] as? String == "")
-      print("Passed live update button, project picture, activity and read receipt checks")
+      precondition(messages[2]["ids"] as? [String] == ["1"])
+      precondition((messages[4]["picture"] as? String)?.hasPrefix("iVBORw0") == true)
+      precondition(messages[5]["picture"] as? String == "")
+      print("Passed sidebar update popover, live update button, project picture, activity and read receipt checks")
       exit(0)
     }
   }

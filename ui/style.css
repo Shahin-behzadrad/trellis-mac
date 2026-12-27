@@ -46,7 +46,6 @@ select {
 button,
 .flex,
 .meta,
-.brand,
 .sidehead,
 header,
 .heading,
@@ -141,17 +140,11 @@ aside {
   flex-direction: column;
   border-right: 1px solid var(--line);
 }
-.brand {
-  font-weight: 680;
-  letter-spacing: -0.7px;
-  font-size: 23px;
-  padding: 4px 11px 33px;
-  gap: 11px;
-}
 .logo {
   display: flex;
   align-items: end;
   gap: 2px;
+  flex: none;
   transform: skewX(-9deg);
 }
 .logo b {
@@ -234,12 +227,49 @@ nav {
 }
 .foot {
   margin-top: auto;
+  flex: none;
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
 .foot button {
   width: 100%;
 }
+.appMenu {
+  position: relative;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.appIdentity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.appIdentity::-webkit-details-marker { display: none; }
+.appIdentity:hover, .appMenu[open] .appIdentity { background: #ffffff0c; }
+.appIdentity:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.appIdentity > svg { margin-left: auto; color: var(--sub); }
+.appLabel { display: grid; gap: 2px; }
+.appLabel strong { font-size: 14px; font-weight: 650; }
+.appVersion { color: var(--sub); font-size: 11px; font-variant-numeric: tabular-nums; }
+.appActions {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  padding: 4px;
+  background: #26272e;
+  border: 1px solid #ffffff22;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0007;
+}
+.appActions button { color: var(--text); white-space: nowrap; }
 .foot .appUpdate, header .appUpdate {
   background: #b9a2ff1c;
   color: var(--accent);

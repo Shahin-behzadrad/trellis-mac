@@ -30,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   let queue = DispatchQueue(label: "trellis.store")
   let githubQueue = DispatchQueue(label: "trellis.github", qos: .utility)
   var connected = false, syncing = false
+  private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
   private var update: TrellisUpdate?
   private var checkingUpdate = false, installing = false
   private var nextCheck = Date.distantPast
@@ -44,11 +45,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   func showUpdate(_ error: String = "") {
     guard ready else { return }
-    call(main, "updateState(version,busy,error)",
-         ["version": update?.version ?? "", "busy": installing, "error": error])
+    call(main, "updateState(version,busy,error,current)",
+         ["version": update?.version ?? "", "busy": installing, "error": error, "current": appVersion ?? ""])
   }
 
-  @objc func checkForUpdatesFromMenu() {
+  @objc func requestUpdateCheck() {
     guard !installing, !manualCheckPending else { return }
     manualCheckPending = true
     if Date() < updateRateLimitedUntil {
@@ -84,9 +85,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   func checkForUpdates(manual: Bool = false) {
     guard !checkingUpdate, !installing, manual || Date() >= nextCheck else { return }
-    guard
-      let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    else { reportUpdateCheckFailure(); return }
+    guard let current = appVersion else { reportUpdateCheckFailure(); return }
     checkingUpdate = true
     Task { @MainActor in
       defer { checkingUpdate = false }
@@ -394,6 +393,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     else { return }
     guard !installing else { return }
     switch op {
+    case "checkForUpdates": if v === main { requestUpdateCheck() }
     case "installUpdate": if v === main { installUpdate() }
     case "save":
       if let request = attachments.resolve(a) {
@@ -517,7 +517,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
     let app = submenu("Trellis")
     updateMenuItem = app.addItem(
-      withTitle: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "")
+      withTitle: "Check for Updates…", action: #selector(requestUpdateCheck), keyEquivalent: "")
     updateMenuItem?.target = self
     app.addItem(.separator())
     app.addItem(

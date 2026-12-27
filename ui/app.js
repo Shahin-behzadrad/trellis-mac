@@ -369,9 +369,10 @@ function githubPanel() {
 function assignee(t) {
   return (p.github ? t.owners : t.person) || "Unassigned";
 }
-let updateVersion = "", installing = false;
-function updateState(version, busy, error) {
+let updateVersion = "", appVersion = "", installing = false;
+function updateState(version, busy, error, current = appVersion) {
   updateVersion = version;
+  appVersion = current;
   installing = busy;
   root.inert = busy;
   render();
@@ -381,6 +382,16 @@ function updateButton() {
   if (!updateVersion) return "";
   return button("installUpdate", "sync", installing ? "Updating…" : "Update",
     "appUpdate", "Install Trellis " + updateVersion + " and restart");
+}
+function appMenu(open) {
+  return '<details id="appMenu" class="appMenu"' + (open ? ' open' : '') + '>' +
+    '<summary id="appIdentity" class="appIdentity">' +
+    '<i class="logo" aria-hidden="true"><b></b><b></b><b></b></i>' +
+    '<span class="appLabel"><strong>Trellis</strong>' +
+    (appVersion ? '<span class="appVersion">' + esc(appVersion) + '</span>' : '') +
+    '</span>' + icon("more", 15) + '</summary>' +
+    '<div class="appActions">' + button("checkForUpdates", "sync", "Check for Updates…") +
+    '</div></details>';
 }
 let macAlerts = "";
 function alertState(state) {
@@ -539,10 +550,12 @@ function render() {
       ]),
     );
   let focus = $("#search") === document.activeElement;
+  const menu = $("#appMenu");
+  const menuFocus = menu?.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+  const identityFocus = document.activeElement?.id === "appIdentity";
   root.className = collapsed ? "reduced" : "";
   root.innerHTML =
-    '<aside><div class="brand" data-drag><i class="logo"><b></b><b></b><b></b></i>Trellis</div>' +
-    '<div class="sidehead">Projects' +
+    '<aside><div class="sidehead" data-drag>Projects' +
     small("create", "plus", "New project") +
     "</div><nav>" +
     projects() +
@@ -553,6 +566,7 @@ function render() {
     button("widget", "widget", "Menu bar board") +
     button("connect", "claude", "Claude Code") +
     button("manage", "folder", "Manage projects") +
+    appMenu(menu?.open) +
     "</div></aside>" +
     "<section><header data-drag>" +
     small("sidebar", "sidebar", "Toggle sidebar") +
@@ -655,6 +669,10 @@ function render() {
       el.scrollTop = tops.get(key) ?? 0;
     });
   if (focus) $("#search").focus();
+  if (identityFocus) $("#appIdentity").focus();
+  if (menuFocus === "checkForUpdates" && menu?.open) {
+    $('#appMenu [data-act="checkForUpdates"]').focus();
+  }
 }
 function options(obj, val) {
   return Object.entries(obj)
@@ -1502,6 +1520,8 @@ modal.oncancel = (e) => {
   if (pending) e.preventDefault();
 };
 document.addEventListener("click", (e) => {
+  const menu = $("#appMenu");
+  if (menu?.open && !menu.contains(e.target)) menu.open = false;
   let target = e.target.closest("[data-act]");
   if (target?.dataset.act === "markdownLink") e.preventDefault();
   if (!target || pending) return;
@@ -1522,6 +1542,13 @@ document.addEventListener("click", (e) => {
       if (!widget && !installing && updateVersion && !modal.open) {
         updateState(updateVersion, true);
         send("installUpdate");
+      }
+      break;
+    case "checkForUpdates":
+      if (!widget && !installing) {
+        menu.open = false;
+        $("#appIdentity").focus();
+        send("checkForUpdates");
       }
       break;
     case "activity":
@@ -1739,6 +1766,13 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "Enter" && modal.open && editing)
     modal.querySelector("form").requestSubmit();
   if (e.key === "Escape" && !modal.open) {
+    const menu = $("#appMenu");
+    if (menu?.open) {
+      menu.open = false;
+      $("#appIdentity").focus();
+      e.preventDefault();
+      return;
+    }
     if (widget) {
       if (!projectsMenu) send("hide");
       projectsMenu = false;
