@@ -2,6 +2,7 @@
 
 import hashlib, json, os, re, subprocess
 from pathlib import Path
+from activity import Change
 
 STATES = {
     "todo": "Todo",
@@ -114,9 +115,9 @@ QUERY = """query($id:ID!,$cursor:String){
  views(first:100){nodes{id name updatedAt}}
  field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
  items(first:80,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
-  id isArchived
+  id isArchived creator{login}
   fieldValues(first:30){nodes{...on ProjectV2ItemFieldValueCommon{
-    updatedAt field{...on ProjectV2FieldCommon{name}}}}}
+    createdAt updatedAt creator{login} field{...on ProjectV2FieldCommon{name}}}}}
   status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{optionId name}}
   area:fieldValueByName(name:"Area"){...on ProjectV2ItemFieldSingleSelectValue{name}}
   content{__typename
@@ -173,12 +174,13 @@ def decode(item, opts):
     marker = MARKER.search(body)
     meta = dict(
         item=item["id"],
+        addedBy=(item.get("creator") or {}).get("login", ""),
         comments=discussion(content),
         issueState=content.get("state"),
         fields={
             v["field"]["name"]: v["updatedAt"]
             for v in item.get("fieldValues", {}).get("nodes", [])
-            if v.get("field", {}).get("name")
+            if (v.get("field") or {}).get("name")
             and v["field"]["name"] not in {"Status", "Area", "Assignees", "Title"}
         },
         content=content["id"],
@@ -191,6 +193,16 @@ def decode(item, opts):
     )
     return dict(
         meta=meta,
+        # A field value's creator only identifies its initial assignment.
+        # Subsequent edits can be made by someone else.
+        initialFields={
+            v["field"]["name"]: (v["createdAt"], v["creator"]["login"])
+            for v in item.get("fieldValues", {}).get("nodes", [])
+            if v.get("creator")
+            and (v.get("field") or {}).get("name")
+            and v.get("createdAt")
+            and v["createdAt"] == v.get("updatedAt")
+        },
         marker=marker.group(1) if marker else "",
         title=content["title"],
         notes=MARKER.sub("", body),
@@ -414,44 +426,69 @@ def incoming(t, row, viewer):
     base = t.get("conflict", old["base"])
     changes = []
     if old.get("removed"):
-        changes.append("Restored to board")
+        changes.append(Change("Restored to board", "AddedToProjectV2Event"))
     for key in KEYS:
         if base[key] == row[key] or t[key] == row[key]:
             continue
         if key == "status":
-            changes.append(STATES[base[key]] + " → " + STATES[row[key]])
+            changes.append(
+                Change(
+                    STATES[base[key]] + " → " + STATES[row[key]],
+                    "ProjectV2ItemStatusChangedEvent",
+                )
+            )
         elif key == "owners":
-            changes.append("Assigned to " + row[key] if row[key] else "Unassigned")
+            added = set(row[key].split(", ")) - set(base[key].split(", ")) - {""}
+            changes.append(
+                Change(
+                    "Assigned to " + row[key] if row[key] else "Unassigned",
+                    "AssignedEvent" if added else "UnassignedEvent",
+                )
+            )
         elif key == "archived":
-            changes.append("Archived" if row[key] else "Unarchived")
+            changes.append(Change("Archived" if row[key] else "Unarchived"))
         else:
-            changes.append("Edited " + ("description" if key == "notes" else "title"))
+            changes.append(
+                Change("Edited description", "body")
+                if key == "notes"
+                else Change("Edited title", "RenamedTitleEvent")
+            )
     if old.get("area") != meta.get("area"):
-        changes.append("Changed area")
+        changes.append(Change("Changed area"))
     if "issueState" in old and old["issueState"] != meta.get("issueState"):
-        changes.append("State changed to " + str(meta.get("issueState")).lower())
+        state = str(meta.get("issueState")).lower()
+        changes.append(
+            Change(
+                "State changed to " + state,
+                {
+                    "closed": "ClosedEvent",
+                    "open": "ReopenedEvent",
+                    "merged": "MergedEvent",
+                }.get(state, ""),
+            )
+        )
     if "fields" in old:
         current = meta.get("fields", {})
         for key in sorted(old["fields"].keys() | current.keys()):
             if old["fields"].get(key) != current.get(key):
-                changes.append("Updated " + key)
+                changes.append(Change("Updated " + key))
     # The first fetch after upgrading establishes a silent baseline.
     if "comments" in old:
         prior = {c["id"]: c for c in old["comments"]}
         for c in meta.get("comments", []):
             previous = prior.pop(c["id"], None)
-            author = (c["author"] or {}).get("login", "Ghost")
+            author = (c["author"] or {}).get("login", "")
             if previous is None:
                 if not c["viewerDidAuthor"]:
-                    changes.append("@" + author + " commented")
+                    changes.append(Change("Commented", login=author))
             elif previous["body"] != c["body"]:
                 editor = (c.get("editor") or {}).get("login")
                 if not editor or editor != viewer:
                     changes.append(
-                        ("@" + editor + " edited a comment")
+                        Change("Edited a comment", login=editor)
                         if editor
-                        else "Comment edited"
+                        else Change("Comment edited")
                     )
         if prior:
-            changes.append("Comment removed")
+            changes.append(Change("Comment removed", "CommentDeletedEvent"))
     return changes

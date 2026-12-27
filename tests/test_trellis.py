@@ -42,8 +42,8 @@ class TrellisTest(unittest.TestCase):
     def ui(self, **kwargs):
         return self.call("ui", data=kwargs)
 
-    def hook(self, p):
-        r = self.call("hook", data={"cwd": str(p)})
+    def hook(self, p, *args):
+        r = self.call("hook", *args, data={"cwd": str(p)})
         return r and r["hookSpecificOutput"]["additionalContext"]
 
     def test_scope_and_history(self):
@@ -102,6 +102,69 @@ class TrellisTest(unittest.TestCase):
         )
         self.assertFalse(self.ui(op="connection", enabled=False)["hook"])
         self.assertEqual(json.loads(settings.read_text()), initial)
+
+    def test_claude_accounts_follow_project_and_scope_hook(self):
+        cli_dir = self.home / "bin"
+        cli_dir.mkdir()
+        claude = cli_dir / "claude"
+        claude.write_text(
+            "#!/usr/bin/python3 -I\n"
+            "import json, os, sys\n"
+            "print(json.dumps(dict(cwd=os.getcwd(), args=sys.argv[1:], "
+            "config=os.getenv('CLAUDE_CONFIG_DIR'), key=os.getenv('ANTHROPIC_API_KEY'))))\n"
+        )
+        claude.chmod(0o700)
+        self.env.update(PATH=str(cli_dir), ANTHROPIC_API_KEY="shell-key")
+        default = self.call("claude")
+        self.assertIsNone(default["config"])
+        self.assertEqual(default["key"], "shell-key")
+
+        executable = self.home / "Applications/Trellis.app/Contents/Resources/trellis"
+        executable.parent.mkdir(parents=True)
+        shutil.copyfile(TOOL, executable)
+        self.ui(op="connection", enabled=True)
+        self.ui(op="claudeProfile", name="Personal")
+        self.assertIn("already in use", self.ui(op="claudeProfile", name="personal")["error"])
+        data = self.ui(op="claudeProfile", name="Work")
+        personal, work = [profile["id"] for profile in data["claudeProfiles"]]
+        a = data["projects"][1]
+        self.ui(op="project", id=a["id"], rev=data["rev"], name=a["name"],
+                path=a["path"], claudeProfile=personal)
+        folder_b = self.home / "Project B's folder"
+        folder_c = self.home / "Project C"
+        folder_b.mkdir()
+        folder_c.mkdir()
+        data = self.ui(op="project", name="B", path=str(folder_b), claudeProfile=personal)
+        b = data["projects"][-1]
+        data = self.ui(op="project", name="C", path=str(folder_c), claudeProfile=work)
+        c = data["projects"][-1]
+
+        started_a = self.call("claude", "--", "--continue")
+        started_b = self.call("claude", "--project", b["id"])
+        started_c = self.call("claude", "--project", c["id"])
+        self.assertEqual(started_a["cwd"], str(self.repo))
+        self.assertEqual(started_a["args"], ["--continue"])
+        self.assertIsNone(started_a["key"])
+        self.assertEqual(started_b["config"], started_a["config"])
+        self.assertEqual(started_b["cwd"], str(folder_b))
+        self.assertEqual(started_c["cwd"], str(folder_c))
+        self.assertNotEqual(started_c["config"], started_a["config"])
+        self.assertTrue((Path(started_c["config"]) / "settings.json").is_file())
+        self.assertIsNone(self.hook(self.repo))
+        self.env["CLAUDE_CONFIG_DIR"] = started_a["config"]
+        self.assertIn("Trellis project board for", self.hook(self.repo, personal))
+        self.assertIn('"B"', self.hook(folder_b, personal))
+        self.assertIsNone(self.hook(folder_c, personal))
+        self.assertIsNone(self.hook(folder_c, work))
+        self.env["CLAUDE_CONFIG_DIR"] = started_c["config"]
+        self.assertIn('"C"', self.hook(folder_c, work))
+        self.env.pop("CLAUDE_CONFIG_DIR")
+        self.assertIn('"C"', self.hook(folder_c, work))
+        self.ui(op="connection", enabled=False)
+        self.assertIsNone(self.hook(folder_c, work))
+        self.call("claude", "--project", c["id"])
+        settings = json.loads((Path(started_c["config"]) / "settings.json").read_text())
+        self.assertEqual(settings["hooks"]["SessionStart"], [])
 
     def test_concurrent_writes(self):
         with concurrent.futures.ThreadPoolExecutor(5) as tasks:

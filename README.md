@@ -1,4 +1,4 @@
-[![Download Trellis for macOS](https://img.shields.io/badge/Download-macOS-2ea44f?logo=apple&logoColor=white)](https://github.com/Shahin-behzadrad/trellis-mac/releases/tag/v1.3.0)
+[![Download Trellis for macOS](https://img.shields.io/badge/Download-macOS-2ea44f?logo=apple&logoColor=white)](https://github.com/Shahin-behzadrad/trellis-mac/releases/latest)
 
 # Trellis for Mac
 
@@ -18,7 +18,13 @@ cd trellis-mac
 ./install.sh
 ```
 
-This builds and locally signs the app, installs it in `~/Applications`, and opens it. For updates, quit Trellis, run `git pull --ff-only`, then rerun `./install.sh`. Board data stays outside the app.
+This builds and locally signs the app, installs it in `~/Applications`, and opens it. Board data stays outside the app.
+
+### Update Trellis
+
+Starting with 1.5.0, Trellis checks the public GitHub releases for this repository at launch and every four hours while running. This works even with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
+
+The app folder must be writable. To update older builds or rebuild from source, quit Trellis, run `git pull --ff-only` and rerun `./install.sh`.
 
 ## Start a board
 
@@ -26,6 +32,14 @@ This builds and locally signs the app, installs it in `~/Applications`, and open
 2. **New task** opens the editor. Give it a date or use **Next year** to pick January 1 of the following year. The **Roadmap** groups work by target month. Dates are planning aids. They never trigger implementation or reminders.
 3. Drag between **To do**, **In progress**, **Waiting**, **On staging**, **Done** and **Blocked**. Waiting requires a person and a reason. Blocked requires a reason. Open a card for notes, history, status reasons and cover art. Archive completed work to omit it from the handoff.
 4. **Claude Code → Enable hook** opts in to the handoff. Start a new session in a linked folder. Try “Show the Trellis tasks waiting for review. Which ones are planned for next year?” In an existing session, ask Claude to run the list command below.
+
+## Use multiple Claude Code accounts
+
+1. Open **Claude Code → Add Claude account** in Trellis and name the additional account. Repeat for each additional account you need. **Default account** uses Claude Code’s standard `~/.claude` profile.
+2. Link a folder in each board’s **Project settings** and choose its **Claude account**. Multiple boards can use the same account.
+3. Choose **Claude Code → Open Claude Code** on the board. Trellis opens Terminal in the linked folder with the assigned account’s profile. Follow Claude’s browser sign-in prompts the first time you use a new profile.
+
+From a terminal already in a linked folder, use `trellis claude` through the bundled CLI below. A plain `claude` command follows your shell’s Claude Code setup. Use `trellis claude -- --continue` to resume from the assigned profile’s history. Named profiles use separate Claude Code configuration directories under `~/Library/Application Support/Trellis/claude-profiles/`. Claude Code manages sign-in and session history in each profile.
 
 ## Attach screenshots and documents
 
@@ -79,6 +93,8 @@ Comments render Markdown locally, including headings, bold text, nested lists, c
 
 Click the bell on the board or in the menu bar dropdown for the last 150 updates in that project. Open a card to clear its unread dot or choose **Mark all read**. The first sync loads prior comments quietly. Subsequent checks flag new comments by others, comment edits and removals, title and description changes, status moves, assignments, archive changes, item additions and removals, issue state and changes to board settings. Trellis also checks timestamps for supported custom fields among the first 30 values per item and the first 100 board fields and views.
 
+Each action shows the GitHub username when available. Choose a username from **All users** to see just their notifications. **Mark shown read** clears only the displayed notifications. If two people changed the same card between syncs, their actions can appear on separate lines in one notification. Trellis checks saved activity against recent GitHub events when upgrading. This preserves read status and sends no repeat alerts. **User unavailable** means the change could not be matched reliably, for example when someone edits an existing custom field or a board setting.
+
 Allow Trellis in **System Settings → Notifications** for Mac alerts. Click an alert to open its card. More than three updates together produce one project summary. The background sync option above keeps alerts working after Quit. Notifications can show project names, issue titles, usernames and change summaries. Adjust notification previews in macOS for privacy.
 
 Trellis compares snapshots about once a minute. Changes between checks can be combined or missed if reversed. Your own Trellis pushes and new comments you authored are suppressed. Other edits made directly on GitHub can trigger alerts even when you made them, since the board snapshot does not reliably identify the editor. Activity times reflect detection on this Mac. Comment timestamps come from GitHub.
@@ -91,7 +107,7 @@ Trellis stores boards locally. Linked projects use your GitHub CLI credentials f
 
 - The hook matches the session working directory to the most specific linked folder, including its subfolders. Worktrees outside that folder are separate. Unlinked folders and archived projects provide no context.
 - The summary contains active card IDs, states, dates, titles, people, short reasons and attachment counts. It prioritizes dated, unfinished work and stops around 24,000 characters. Claude can refresh the list or read notes and history on demand. A session must allow the hook, and command execution follows normal Claude Code permissions.
-- Enabling the hook adds a command to `~/.claude/settings.json`. Existing hook entries are preserved. The first existing settings file is backed up as `~/.claude/settings.before-trellis.json`. Treat that copy as sensitive. Disable the hook from the same panel before removing Trellis.
+- Enabling the hook adds a command to `~/.claude/settings.json`. Trellis applies the setting to named profiles when launching them. Boards assigned to a named account only share startup context with its profile when the hook is enabled. Existing hooks are preserved. The first existing settings file in each location is backed up as `settings.before-trellis.json`. Treat that copy as sensitive. Disable the hook from the same panel before removing Trellis.
 - Board data is plain JSON at `~/Library/Application Support/Trellis/boards.json`. The app uses a file lock, atomic writes, per-card versions, a previous copy and up to 60 daily snapshots on days with changes. Include this folder in your backups. To restore, quit Trellis, disable background sync and pause CLI writes, keep a copy of the current file, then copy the desired snapshot over `boards.json`.
 - Project scoping helps keep context relevant. Anyone who can access your user files can read the local store. The app does not import historical Claude chats or automatically detect deployments.
 
@@ -101,6 +117,7 @@ Run inside a linked project. The tool works even while the app is closed.
 
 ```sh
 T="$HOME/Applications/Trellis.app/Contents/Resources/trellis"
+"$T" claude
 "$T" list
 "$T" add 'Explore offline maps' --date 2030-01-15 --tag Mobile
 "$T" attach TASK_ID "Map screenshot.png" brief.pdf
@@ -117,7 +134,7 @@ Replace `TASK_ID` with the returned ID and `ATTACHMENT_ID` with a file ID from `
 
 ## Development
 
-The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py`. Native alerts are in `Notifications.swift`. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
+The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py` and event attribution is in `activity.py`. Native alerts are in `Notifications.swift`. The updater in `Updater.swift` expects a stable GitHub release tagged `vX.Y.Z` with a `Trellis-X.Y.Z-arm64.zip` asset containing `Trellis.app` at its root. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
 
 ```sh
 /usr/bin/python3 tests/test_trellis.py
@@ -125,7 +142,10 @@ The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews ser
 ./tests/widget.sh
 xcrun swift tests/ColumnOrder.swift
 xcrun swift tests/Markdown.swift
+xcrun swift tests/Activity.swift
 ./build.sh build/Trellis.app
+xcrun swiftc -swift-version 5 Updater.swift tests/UpdateCheck.swift -o build/update-test
+build/update-test
 ```
 
 Tests use an isolated temporary home. For a separate development board store, launch the executable with `TRELLIS_DATA` pointing to an empty directory. The Claude settings switch always addresses the current user's Claude configuration.

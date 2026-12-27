@@ -2,12 +2,13 @@
 """Local Trellis store, Claude Code SessionStart hook and command line client."""
 
 import subprocess
-import argparse, contextlib, datetime as dt, fcntl, json, os, shutil, sys, tempfile, uuid
+import argparse, contextlib, datetime as dt, fcntl, json, os, shlex, shutil, sys, tempfile, uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_sync as gh
+from activity import Attribution, Change
 
 os.umask(0o077)
 HOME = Path.home()
@@ -119,6 +120,9 @@ def project(db, a):
         )
     name = a["name"].strip()
     ensure(0 < len(name) <= 60, "Give the project a short name")
+    profile = a.get("claudeProfile", "")
+    if profile:
+        get(db.get("claudeProfiles", []), profile)
     if a.get("id"):
         p = get(db["projects"], a["id"])
     else:
@@ -130,6 +134,11 @@ def project(db, a):
         color=int(a.get("color", 0)) % 6,
         hidden=bool(a.get("hidden")),
     )
+    if "claudeProfile" in a:
+        if profile:
+            p["claudeProfile"] = profile
+        else:
+            p.pop("claudeProfile", None)
     return p
 
 
@@ -282,50 +291,116 @@ def save(p, a, actor):
     return t
 
 
-def hookcommand():
-    return '"$HOME/Applications/Trellis.app/Contents/Resources/trellis" hook'
+def hookcommand(profile=""):
+    command = '"$HOME/Applications/Trellis.app/Contents/Resources/trellis" hook'
+    return command + " " + shlex.quote(profile) if profile else command
 
 
-def configured():
+def configured(settings=SETTINGS, profile=""):
     try:
         return any(
-            h.get("command") == hookcommand()
-            for g in json.loads(SETTINGS.read_text())["hooks"]["SessionStart"]
+            h.get("command") == hookcommand(profile)
+            for g in json.loads(settings.read_text())["hooks"]["SessionStart"]
             for h in g["hooks"]
         )
     except Exception:
         return False
 
 
-def connect(enabled):
-    if enabled:
-        ensure(
-            (HOME / "Applications/Trellis.app/Contents/Resources/trellis").is_file(),
-            "Install Trellis in ~/Applications first.",
-        )
-    SETTINGS.parent.mkdir(exist_ok=True)
-    before = SETTINGS.read_bytes() if SETTINGS.exists() else b"{}"
+def set_hook(settings, enabled, profile=""):
+    before = settings.read_bytes() if settings.exists() else b"{}"
     d = json.loads(before)
     groups = d.setdefault("hooks", {}).setdefault("SessionStart", [])
-    entry = {"hooks": [{"type": "command", "command": hookcommand(), "timeout": 5}]}
-    if enabled and not configured():
+    entry = {"hooks": [{"type": "command", "command": hookcommand(profile), "timeout": 5}]}
+    if enabled and not configured(settings, profile):
         groups.append(entry)
     elif not enabled and entry in groups:
         groups.remove(entry)
     else:
         return
-    ROOT.mkdir(parents=True, exist_ok=True)
-    if SETTINGS.exists():
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    if settings.exists():
         ensure(
-            not SETTINGS.is_symlink(),
+            not settings.is_symlink(),
             "Edit the hook in your linked settings file manually.",
         )
-        ensure(SETTINGS.read_bytes() == before, "Settings changed. Retry.")
-        backup = SETTINGS.parent / "settings.before-trellis.json"
+        ensure(settings.read_bytes() == before, "Settings changed. Retry.")
+        backup = settings.parent / "settings.before-trellis.json"
         if not backup.exists():
             with backup.open("xb") as f:
                 f.write(before)
-    write(SETTINGS, d)
+    write(settings, d)
+
+
+def add_claude_profile(db, name):
+    name = name.strip()
+    ensure(0 < len(name) <= 60, "Give the Claude account a short name")
+    profiles = db.setdefault("claudeProfiles", [])
+    ensure(
+        name.casefold() != "default account"
+        and not any(p["name"].casefold() == name.casefold() for p in profiles),
+        "That Claude account name is already in use",
+    )
+    profiles.append({"id": uuid.uuid4().hex, "name": name})
+
+
+def claude_profiles_dir():
+    return ROOT.resolve() / "claude-profiles"
+
+
+def claude_can_receive(p, profile):
+    raw = os.environ.get("CLAUDE_CONFIG_DIR")
+    folder = Path(raw).expanduser().resolve() if raw else None
+    profiles = claude_profiles_dir()
+    if profile != p.get("claudeProfile", ""):
+        return False
+    if profile:
+        return (folder is None or folder == profiles / profile) and configured()
+    return folder is None or profiles not in folder.parents
+
+
+def launch_claude(project_id, args):
+    env = os.environ.copy()
+    search_path = os.pathsep.join(
+        [env.get("PATH", os.defpath), str(HOME / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+    )
+    executable = shutil.which("claude", path=search_path)
+    ensure(executable, "Install Claude Code and make sure claude is on your PATH.")
+    executable = str(Path(executable).absolute())
+    with locked() as db:
+        p = get(db["projects"], project_id) if project_id else match(db, os.getcwd())
+        ensure(p and p["path"] and not p.get("hidden"), "Choose an active project with a linked folder.")
+        ensure(Path(p["path"]).is_dir(), "The project folder is missing. Relink it in Project settings.")
+        if profile_id := p.get("claudeProfile"):
+            profile = get(db.get("claudeProfiles", []), profile_id)
+            folder = claude_profiles_dir() / profile["id"]
+            folder.mkdir(parents=True, exist_ok=True)
+            set_hook(folder / "settings.json", configured(), profile_id)
+            for key in (
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_BASE_URL",
+                "ANTHROPIC_CUSTOM_HEADERS",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                "CLAUDE_CODE_OAUTH_SCOPES",
+                "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+                "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+                "CLAUDE_CODE_USE_BEDROCK",
+                "CLAUDE_CODE_USE_FOUNDRY",
+                "CLAUDE_CODE_USE_MANTLE",
+                "CLAUDE_CODE_USE_VERTEX",
+            ):
+                env.pop(key, None)
+            env["CLAUDE_CONFIG_DIR"] = str(folder)
+        else:
+            env.pop("CLAUDE_CONFIG_DIR", None)
+        if "TRELLIS_DATA" in env:
+            env["TRELLIS_DATA"] = str(ROOT.resolve())
+    if project_id:
+        os.chdir(p["path"])
+    env["PATH"] = search_path
+    os.execve(executable, [executable, *args], env)
 
 
 def context(p):
@@ -536,7 +611,7 @@ def git_control(a):
                 t["version"] += 1
 
 
-def record_activity(p, entries, task, changes):
+def record_activity(p, entries, task, changes, attribution):
     if not changes:
         return
     entries.append(
@@ -546,11 +621,12 @@ def record_activity(p, entries, task, changes):
             board=p["name"],
             task=task["id"] if task else "",
             title=task["title"] if task else p["github"]["title"],
-            message=" · ".join(changes),
+            message=" · ".join(c.summary() for c in changes),
             at=now(),
             unread=True,
         )
     )
+    attribution.attribute(entries[-1], changes)
 
 
 def deliver_background(entries):
@@ -580,7 +656,15 @@ def sync_board(ident):
     if config.get("paused") or p.get("hidden"):
         return
     try:
+        stamp = ROOT / ("sync-" + ident + ".json")
+        since = (
+            json.loads(stamp.read_text())["last"]
+            if stamp.exists()
+            else config.get("last")
+        )
+        checked = now()
         g, rows = gh.fetch(config["id"])
+        observed = now()
         ensure(g["writable"], "GitHub write access lost. Sync paused.")
         ensure(
             not g["public"] or config["public"],
@@ -597,6 +681,10 @@ def sync_board(ident):
             if previous:
                 key = previous["item"]
                 if key not in rows:
+                    if not previous.get("removed"):
+                        changes[t["id"]] = [
+                            Change("Removed from board", "RemovedFromProjectV2Event")
+                        ]
                     matches[t["id"]] = (None, t, None)
                     continue
                 r = rows.pop(key)
@@ -613,10 +701,18 @@ def sync_board(ident):
                     r = gh.create(g, t)
             conflict = gh.reconcile(g, t, r)
             matches[t["id"]] = (r, t, conflict)
+        attribution = Attribution(p, changes, matches, gh, since, observed)
         with locked() as db:
             dest = get(db["projects"], ident)
             ensure(dest["github"]["id"] == g["id"], "Project connection changed.")
-            record_activity(dest, entries, None, gh.board_changes(config, g))
+
+            def record(task, items):
+                record_activity(dest, entries, task, items, attribution)
+
+            for entry in dest.get("activity", []):
+                if "parts" not in entry:
+                    attribution.attribute(entry)
+            record(None, [Change(text) for text in gh.board_changes(config, g)])
             dest["github"].update(g, error="")
             for t in dest["tasks"]:
                 if t["id"] not in matches:
@@ -624,19 +720,21 @@ def sync_board(ident):
                 r, old, conflict = matches[t["id"]]
                 if r is None:
                     if not t["remote"].get("removed"):
-                        record_activity(dest, entries, t, ["Removed from board"])
+                        record(t, changes.get(t["id"]))
                         t["remote"]["removed"] = True
                         t["archived"] = True
                         t["version"] += 1
                     continue
                 merge_row(t, r, old, conflict)
-                record_activity(dest, entries, t, changes.get(t["id"]))
+                record(t, changes.get(t["id"]))
             for r in rows.values():
                 task = import_row(dest, r)
-                record_activity(dest, entries, task, ["Added to board"])
+                record(
+                    task, [Change("Added to board", login=r["meta"].get("addedBy", ""))]
+                )
             if entries:
                 dest["activity"] = (entries + dest.get("activity", []))[:150]
-        write(ROOT / ("sync-" + ident + ".json"), dict(last=now()))
+        write(stamp, dict(last=checked))
         return entries
     except Exception as e:
         with locked() as db:
@@ -676,7 +774,14 @@ def ui(a):
                 if entry["id"] in ids:
                     entry["unread"] = False
     elif op == "connection":
-        connect(bool(a["enabled"]))
+        enabled = bool(a["enabled"])
+        if enabled:
+            ensure(
+                (HOME / "Applications/Trellis.app/Contents/Resources/trellis").is_file(),
+                "Install Trellis in ~/Applications first.",
+            )
+        with locked():
+            set_hook(SETTINGS, enabled)
     elif op != "read":
         with locked() as db:
             if op == "project":
@@ -686,6 +791,8 @@ def ui(a):
                         "Board changed. Reopen project settings.",
                     )
                 project(db, a)
+            elif op == "claudeProfile":
+                add_claude_profile(db, a["name"])
             elif op == "save":
                 p = get(db["projects"], a["project"])
                 save(p, a["task"], "App")
@@ -720,11 +827,12 @@ def main():
                 ):
                     deliver_background(sync_all(p["id"]))
         return
-    if sys.argv[1:] == ["hook"]:
+    if sys.argv[1:2] == ["hook"] and len(sys.argv) <= 3:
         try:
             if FILE.exists():
                 p = match(load(), json.load(sys.stdin).get("cwd"))
-                if p:
+                profile = sys.argv[2] if len(sys.argv) == 3 else ""
+                if p and claude_can_receive(p, profile):
                     context(p)
         except Exception:
             pass
@@ -735,6 +843,9 @@ def main():
     parser = argparse.ArgumentParser(description="Trellis • current project only")
     commands = parser.add_subparsers(dest="op", required=True)
     commands.add_parser("sync")
+    claude = commands.add_parser("claude", help="Start Claude Code with the project's account")
+    claude.add_argument("--project", metavar="ID")
+    claude.add_argument("args", nargs=argparse.REMAINDER)
     ls = commands.add_parser("list")
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--status", choices=STATES)
@@ -768,6 +879,10 @@ def main():
         ensure(p, "No Trellis project linked to this folder")
         return p
 
+    if a["op"] == "claude":
+        args = a["args"]
+        launch_claude(a.get("project"), args[1:] if args[:1] == ["--"] else args)
+        return
     if a["op"] == "sync":
         p = current(load())
         ensure(p.get("github"), "No GitHub project linked")

@@ -40,10 +40,21 @@ final class BoardNotifications: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         content.userInfo = ["id": project, "activity": true]
         if digest {
+          let names = Set(batch.flatMap { event in
+            (event["parts"] as? [[String: String]] ?? []).compactMap { $0["actor"] }
+          }).subtracting([""]).sorted()
+          content.subtitle = names.joined(separator: ", ")
           content.body = "\(batch.count) updates on the board"
         } else {
           content.subtitle = event["title"] as? String ?? ""
-          content.body = event["message"] as? String ?? ""
+          if let parts = event["parts"] as? [[String: String]] {
+            content.body = parts.map { part in
+              let actor = part["actor"] ?? ""
+              return (actor.isEmpty ? "User unavailable" : actor) + " · " + (part["message"] ?? "")
+            }.joined(separator: "\n")
+          } else {
+            content.body = event["message"] as? String ?? ""
+          }
           if let task = event["task"] as? String, !task.isEmpty {
             content.userInfo = ["id": project, "task": task]
           }

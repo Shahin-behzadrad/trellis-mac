@@ -29,6 +29,57 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   let queue = DispatchQueue(label: "trellis.store")
   let githubQueue = DispatchQueue(label: "trellis.github", qos: .utility)
   var connected = false, syncing = false
+  private var update: TrellisUpdate?
+  private var checkingUpdate = false, installing = false
+  private var nextCheck = Date.distantPast
+
+  func showUpdate(_ error: String = "") {
+    guard ready else { return }
+    call(main, "updateState(version,busy,error)",
+         ["version": update?.version ?? "", "busy": installing, "error": error])
+  }
+
+  func checkForUpdates() {
+    guard !checkingUpdate, !installing, Date() >= nextCheck,
+      let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    else { return }
+    checkingUpdate = true
+    Task { @MainActor in
+      defer { checkingUpdate = false }
+      do {
+        let latest = try await TrellisUpdate.check(current: current)
+        nextCheck = Date().addingTimeInterval(4 * 3600)
+        if !installing, latest?.version != update?.version {
+          update = latest
+          showUpdate()
+        }
+      } catch {
+        nextCheck = Date().addingTimeInterval(15 * 60)
+      }
+    }
+  }
+
+  func installUpdate() {
+    guard !installing, let update else { showUpdate(); return }
+    installing = true
+    hideMini()
+    // Drain queued edits and any in-flight GitHub sync before replacing resources.
+    let drained = DispatchGroup()
+    for work in [queue, githubQueue] { work.async(group: drained) {} }
+    drained.notify(queue: .main) {
+      Task { @MainActor in
+        do {
+          try await update.install(at: Bundle.main.bundleURL)
+          NSApp.terminate(nil)
+        } catch {
+          self.installing = false
+          self.showUpdate("Update failed. Check your connection and that Trellis is in a writable Applications folder.")
+          NSLog("Trellis update: %@", error.localizedDescription)
+        }
+      }
+    }
+  }
+
   var nextSync = Date.distantPast
   let popover = NSPopover()
   var queuedURL: [String: Any]?
@@ -77,7 +128,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       return e
     }
     timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-      guard let s = self else { return }
+      guard let s = self, !s.installing else { return }
+      #if !TEST
+        s.checkForUpdates()
+      #endif
       if s.connected && !s.syncing && Date() >= s.nextSync {
         s.run(["op": "sync"], nil)
       }
@@ -127,6 +181,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     read()
     if webView === main {
       ready = true
+      showUpdate()
       if let info = queuedURL {
         queuedURL = nil
         call(main, "openBoard(info)", ["info": info])
@@ -155,6 +210,46 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
   }
   func read() { run(["op": "read"], nil) }
+  func openClaude(_ project: String, in view: WKWebView) {
+    let workspace = NSWorkspace.shared
+    guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+    else {
+      call(view, "toast('Terminal could not be found.')")
+      return
+    }
+    let fm = FileManager.default
+    let temp = fm.temporaryDirectory.appendingPathComponent("trellis-claude-\(UUID())")
+    let launcher = temp.appendingPathComponent("Open Claude Code.command")
+    func quoted(_ value: String) -> String {
+      "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+    let store = ProcessInfo.processInfo.environment["TRELLIS_DATA"].map { _ in
+      "export TRELLIS_DATA=" + quoted(URL(fileURLWithPath: path).path)
+    } ?? ""
+    let script = """
+      #!/bin/sh
+      /bin/rm -f \(quoted(launcher.path))
+      /bin/rmdir \(quoted(temp.path))
+      \(store)
+      exec \(quoted(base.appendingPathComponent("trellis").path)) claude --project \(quoted(project))
+
+      """
+    do {
+      try fm.createDirectory(
+        at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+      try script.write(to: launcher, atomically: true, encoding: .utf8)
+      try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
+      workspace.open([launcher], withApplicationAt: terminal, configuration: .init()) { _, error in
+        if error != nil {
+          try? fm.removeItem(at: temp)
+          DispatchQueue.main.async { self.call(view, "toast('Could not open Claude Code in Terminal.')") }
+        }
+      }
+    } catch {
+      try? fm.removeItem(at: temp)
+      call(view, "toast('Could not prepare the Claude Code launcher.')")
+    }
+  }
   func run(_ msg: [String: Any], _ sender: WKWebView?, only target: WKWebView? = nil) {
     let op = msg["op"] as? String ?? "read"
     let network = op == "sync" || op == "link"
@@ -218,7 +313,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     guard let a = message.body as? [String: Any], let op = a["op"] as? String,
       let v = message.webView, message.frameInfo.isMainFrame
     else { return }
+    guard !installing else { return }
     switch op {
+    case "installUpdate": if v === main { installUpdate() }
     case "save":
       if let request = attachments.resolve(a) {
         run(request, v)
@@ -232,7 +329,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       if !attachments.paste() { attachments.alert("Copy a screenshot or file first.") }
     case "preview", "reveal":
       if let id = a["id"] as? String { attachments.show(id, reveal: op == "reveal") }
-    case "project", "connection", "link", "sync", "pause", "resolve": run(a, v)
+    case "project", "connection", "claudeProfile", "link", "sync", "pause", "resolve": run(a, v)
+    case "openClaude":
+      if v === main, let id = a["project"] as? String, id.count == 10,
+        id.allSatisfy({ $0.isHexDigit })
+      { openClaude(id, in: v) }
     case "seen": run(a, nil)
     case "refreshDiscussion":
       if !syncing, let id = a["project"] as? String { run(["op":"sync","project":id], nil) }
@@ -297,7 +398,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     board.makeKeyAndOrderFront(nil)
   }
   @objc func showMini() {
-    guard let button = item.button else { return }
+    guard !installing, let button = item.button else { return }
     if !popover.isShown {
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       popover.contentViewController?.view.window?.makeKey()

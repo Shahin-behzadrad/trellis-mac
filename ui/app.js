@@ -168,6 +168,7 @@ function receive(data, mine) {
     } catch {}
   }
   db = data;
+  const profileAdded = mine && editing?.kind === "claudeProfile";
   if (mine) {
     pending = false;
     if (editing?.kind === "project" && !editing.id) {
@@ -194,6 +195,7 @@ function receive(data, mine) {
   active = p?.id;
   remember();
   render();
+  if (profileAdded) connection();
   if (modal.open && p?.github) {
     if ($("#events")) drawActivity();
     if ($("#discussion")) drawDiscussion();
@@ -215,6 +217,7 @@ function selectProject(id) {
   receive(db, false);
 }
 function openBoard(a) {
+  if (installing) return;
   if (!db) {
     queued = a;
     return;
@@ -359,6 +362,19 @@ function githubPanel() {
 function assignee(t) {
   return (p.github ? t.owners : t.person) || "Unassigned";
 }
+let updateVersion = "", installing = false;
+function updateState(version, busy, error) {
+  updateVersion = version;
+  installing = busy;
+  root.inert = busy;
+  render();
+  if (error) toast(error);
+}
+function updateButton() {
+  if (!updateVersion) return "";
+  return button("installUpdate", "sync", installing ? "Updating…" : "Update",
+    "appUpdate", "Install Trellis " + updateVersion + " and restart");
+}
 let macAlerts = "";
 function alertState(state) {
   macAlerts = state;
@@ -376,7 +392,8 @@ function unread(task) {
   return (p.activity || []).filter(e => e.unread && (!task || task === e.task));
 }
 function markRead(task) {
-  const ids = unread(task).map(e => e.id);
+  const actor = task ? "" : $("#activityActor")?.value;
+  const ids = unread(task).filter(e => !actor || e.parts?.some(part => part.actor === actor)).map(e => e.id);
   if (ids.length) send("seen", {project:p.id, ids});
 }
 function activityButton() {
@@ -394,17 +411,32 @@ function showActivity() {
 }
 function drawActivity() {
   const entries = p.activity || [];
-  const content = entries.map(e =>
-    '<button type="button" class="event ' + (e.unread ? "unread" : "") +
-    '" data-act="event/' + esc(e.id) + '"><i></i><div><strong>' +
-    esc(e.title) + '</strong><p>' + esc(e.message) + '</p><small>' +
-    stamp(e.at) + '</small></div>' + icon("open",14) + '</button>'
-  ).join("");
-  $("#events").innerHTML = '<div class="activityTop"><strong>' + esc(p.name) +
-    '</strong><span>' + unread().length + ' unread</span></div>' +
+  const actors = [...new Set(entries.flatMap(e => (e.parts || []).map(x => x.actor)).filter(Boolean))].sort();
+  const selected = $("#activityActor")?.value;
+  const actor = actors.includes(selected) ? selected : "";
+  const visible = actor ? entries.filter(e => e.parts?.some(x => x.actor === actor)) : entries;
+  const count = visible.filter(e => e.unread).length;
+  const content = visible.map(e => {
+    const details = (e.parts || [{message:e.message}]).map(part =>
+      '<p><b class="sender' + (part.actor ? "" : " unknown") + '">' +
+      esc(part.actor || "User unavailable") + '</b> · ' + esc(part.message) + '</p>'
+    ).join("");
+    return '<button type="button" class="event ' + (e.unread ? "unread" : "") +
+      '" data-act="event/' + esc(e.id) + '"><i></i><div><strong>' +
+      esc(e.title) + '</strong>' + details + '<small>' +
+      stamp(e.at) + '</small></div>' + icon("open",14) + '</button>';
+  }).join("");
+  const picker = actors.length ? '<select id="activityActor" aria-label="Filter by GitHub user">' +
+    options({"":"All users", ...Object.fromEntries(actors.map(x => [x,x]))}, actor) + '</select>' : "";
+  $("#events").innerHTML = '<div class="activityTop"><strong class="cut">' + esc(p.name) +
+    '</strong><span>' + count + ' unread</span>' + picker + '</div>' +
     (content || '<div class="noDiscussion">' + icon("bell",24) +
       '<strong>No new activity</strong><p>New comments and board changes will appear here after sync.</p></div>');
-  $('[data-act="readAll"]').disabled = !unread().length;
+  if (picker) $("#activityActor").onchange = drawActivity;
+  const read = $('[data-act="readAll"]');
+  read.disabled = !count;
+  read.textContent = read.title = actor ? "Mark shown read" : "Mark all read";
+  read.setAttribute("aria-label", read.title);
 }
 function drawDiscussion() {
   const panel = $("#discussion");
@@ -510,12 +542,14 @@ function render() {
     "</nav>" +
     button("create", "plus", "Add project", "addproject") +
     '<div class="foot">' +
+    (!collapsed ? updateButton() : "") +
     button("widget", "widget", "Menu bar board") +
     button("connect", "claude", "Claude Code") +
     button("manage", "folder", "Manage projects") +
     "</div></aside>" +
     "<section><header data-drag>" +
     small("sidebar", "sidebar", "Toggle sidebar") +
+    (collapsed ? updateButton() : "") +
     '<div class="crumb">' +
     (p
       ? projectMark(p) +
@@ -547,7 +581,7 @@ function render() {
         'Claude Code <span class="light ' +
         (p.path && db.hook ? "connected" : "") +
         '"></span>' +
-        (p.path && db.hook ? "Linked" : "Link project") +
+        (p.path ? (db.hook ? "Hook on" : "Hook off") : "Link project") +
         "</button></div></div>" +
         '<div class="tools">' +
         [
@@ -973,7 +1007,7 @@ const submit = (t) =>
   t +
   "</button>";
 function newTask(status = "todo") {
-  if (!modal.open) {
+  if (!installing && !modal.open) {
     if (p) taskForm(null, status);
     else projectForm();
   }
@@ -1290,7 +1324,11 @@ function projectForm(x) {
       button("folder", "folder", "Choose folder", "secondary") +
       button("unlink", "", "Unlink") +
       "</div>" +
-      "<p>Sessions in this folder and its subfolders use this board when the Claude Code connection is on. The most specific folder wins. Leave blank for a private, app-only project.</p>" +
+      dropdown("Claude account", "claudeProfile", Object.fromEntries([
+        ["", "Default account"],
+        ...(db.claudeProfiles || []).map(({id, name}) => [id, name]),
+      ]), x?.claudeProfile || "") +
+      "<p>Link a folder to launch Claude Code with this account. Add accounts in the Claude Code panel.</p>" +
       (x?.demo
         ? "<p>This board contains examples. Use a new project for your own work.</p>"
         : ""),
@@ -1313,21 +1351,25 @@ function picked(path, name) {
 }
 function connection() {
   editing = null;
+  const account = db.claudeProfiles?.find(x => x.id === p?.claudeProfile)?.name;
   dialog(
     "Claude Code",
     '<div class="info"><h3>' +
       icon("claude", 23) +
       (db.hook ? "Session hook enabled" : "Session hook off") +
       "</h3><p>When a Claude Code session starts or resumes in a linked folder, Trellis adds that project’s task titles, dates, people, statuses and short reasons to Claude’s context. Archived tasks are excluded. Claude can read notes and update the board using the local command.</p>" +
-      "<p>The switch below changes SessionStart in ~/.claude/settings.json for this Mac. Unlinked folders return no context. Keep sensitive information out of linked boards.</p>" +
+      "<p>The hook follows the linked folder and its assigned account. Keep sensitive information out of linked boards.</p>" +
       (p
         ? "<h3>" +
           esc(p.name) +
           "</h3><p>" +
-          esc(p.path || "No project folder linked") +
-          "</p>" +
-          button("settings", "folder", "Edit project link", "secondary")
+          esc(p.path || "No project folder linked") + "</p><p>" +
+          esc(account || "Default account") + "</p><div class=\"flex\">" +
+          (p.path ? button("openClaude", "open", "Open Claude Code", "primary") : "") +
+          button("settings", "folder", "Project settings", "secondary") + "</div>"
         : "") +
+      "<h3>Claude accounts</h3><p>Add an account and choose it in Project settings. Open Claude Code from Trellis and sign in when Claude prompts you. Projects can share an account.</p>" +
+      button("addClaudeProfile", "plus", "Add Claude account", "secondary") +
       "<h3>Try in Claude Code</h3><blockquote>Show my Trellis board. What is waiting for someone, and what is planned for next year?</blockquote>" +
       button("copy", "copy", "Copy refresh command", "secondary") +
       "</div>",
@@ -1339,6 +1381,16 @@ function connection() {
         "primary",
       ),
   );
+}
+function claudeProfileForm() {
+  editing = {kind: "claudeProfile"};
+  dialog("Add Claude account",
+    field("Account name", "name", "", 60, 'required placeholder="Work"') +
+      "<p>Use a name you’ll recognize when assigning this account to projects.</p>",
+    button("connect", "", "Back") + '<div class="grow"></div>' +
+      '<button class="primary" type="submit">Add account</button>',
+  );
+  modal.querySelector("[name=name]").focus();
 }
 function manage() {
   editing = null;
@@ -1378,6 +1430,10 @@ modal.onsubmit = (e) => {
   e.preventDefault();
   if (!editing) return;
   let data = Object.fromEntries(new FormData(e.target));
+  if (editing.kind === "claudeProfile") {
+    commit("claudeProfile", {name: data.name});
+    return;
+  }
   if (editing?.kind === "github") {
     if (!p.github) {
       toast("Connecting to GitHub…");
@@ -1430,6 +1486,12 @@ document.addEventListener("click", (e) => {
     case "notes":
       notesMode(id === "preview");
       if (id === "write") $("#notesEditor").focus();
+      break;
+    case "installUpdate":
+      if (!widget && !installing && updateVersion && !modal.open) {
+        updateState(updateVersion, true);
+        send("installUpdate");
+      }
       break;
     case "activity":
       if (widget) send("open", {id:p.id, activity:true});
@@ -1542,6 +1604,12 @@ document.addEventListener("click", (e) => {
       break;
     case "connect":
       connection();
+      break;
+    case "addClaudeProfile":
+      claudeProfileForm();
+      break;
+    case "openClaude":
+      if (p?.path) send("openClaude", {project: p.id});
       break;
     case "toggleHook":
       commit("connection", { enabled: !db.hook });

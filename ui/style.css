@@ -234,6 +234,16 @@ nav {
 .foot button {
   width: 100%;
 }
+.foot .appUpdate, header .appUpdate {
+  background: #b9a2ff1c;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.foot .appUpdate { margin-bottom: 6px; }
+.appUpdate:hover { background: #b9a2ff30; }
+#root[inert] .appUpdate svg { animation: updating 1.4s linear infinite; }
+@keyframes updating { to { transform: rotate(360deg); } }
 [data-act="connect"] svg,
 .info h3 svg {
   color: #ed987c;
@@ -1314,7 +1324,18 @@ dialog:has(.editorSplit) { width: min(1050px, 96vw); }
   border-radius: 50%;
   margin-right: 5px;
 }
-.activityTop { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.activityTop { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.activityTop span { flex: none; }
+#activityActor {
+  margin: 0 0 0 auto;
+  width: auto;
+  max-width: 46%;
+  font-size: 13px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.sender { color: #e0dcff; font-weight: 600; }
+.sender.unknown { color: var(--sub); font-weight: 400; }
 .event {
   align-items: baseline;
   padding: 14px 7px;

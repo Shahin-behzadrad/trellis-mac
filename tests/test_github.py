@@ -41,8 +41,13 @@ class Integration(unittest.TestCase):
             )
         }
         self.calls = []
+        self.history = {"id": "i", "timelineItems": {"nodes": []}}
+        self.lookups = []
 
         def api(q, **args):
+            if "timelineItems" in q:
+                self.lookups.append(args["ids"])
+                return {"nodes": [self.history]}
             self.calls.append((q, args))
             if "query($login" in q:
                 return {"user": {"id": "actor"}}
@@ -212,6 +217,110 @@ class Integration(unittest.TestCase):
         self.r = {}
         self.assertIn("Removed", self.m["sync_all"]()[0]["message"])
         self.assertEqual(self.m["sync_all"](), [])
+
+    def test_activity_attributes_each_change_to_its_actor(self):
+        meta = self.r["item"]["meta"]
+        meta.update(comments=[], issueState="OPEN")
+        self.sync()
+        now = self.m["now"]()
+        self.r["item"].update(status="done", notes="Edited")
+        meta.update(
+            issueState="CLOSED",
+            comments=[
+                dict(
+                    id="c", author={"login": "jules"}, viewerDidAuthor=False, body="OK"
+                )
+            ],
+        )
+        self.history["userContentEdits"] = {
+            "nodes": [dict(editedAt=now, editor={"login": "andrew"})]
+        }
+
+        def moved(project, status, actor):
+            return dict(
+                __typename="ProjectV2ItemStatusChangedEvent",
+                createdAt=now,
+                project={"id": project},
+                status=status,
+                actor={"login": actor},
+            )
+
+        self.history["timelineItems"]["nodes"] = [
+            moved("p", "Done", "sam"),
+            moved("other", "Done", "other-user"),
+            moved("p", "Todo", "former"),
+            dict(__typename="ClosedEvent", createdAt=now, actor={"login": "andrew"}),
+        ]
+        (entry,) = self.m["sync_all"]()
+        self.assertEqual(
+            [x["actor"] for x in entry["parts"]],
+            ["@andrew", "@sam", "@andrew", "@jules"],
+        )
+        self.assertEqual(self.read()["activity"][0], entry)
+        self.sync()
+        self.assertEqual(self.lookups, [["i"]])
+
+    def test_activity_backfill_is_quiet_and_time_bounded(self):
+        task = self.sync()
+        with self.m["locked"]() as db:
+            p = self.m["get"](db["projects"], self.pid)
+            p["activity"] = [
+                dict(
+                    id="old",
+                    at="2026-12-22T13:00:00+01:00",
+                    task=task["id"],
+                    unread=False,
+                    message="Edited description",
+                ),
+                dict(
+                    id="older",
+                    at="2026-12-21T11:00:00+00:00",
+                    task=task["id"],
+                    unread=True,
+                    message="Edited description",
+                ),
+            ]
+        self.history["userContentEdits"] = {
+            "nodes": [
+                dict(editedAt="2026-12-22T12:05:00Z", editor={"login": "later"}),
+                dict(editedAt="2026-12-22T11:59:27Z", editor={"login": "andrew"}),
+            ]
+        }
+        self.assertEqual(self.m["sync_all"](), [])
+        first, second = self.read()["activity"]
+        self.assertFalse(first["unread"])
+        self.assertEqual(first["parts"][0]["actor"], "@andrew")
+        self.assertEqual(second["parts"][0]["actor"], "")
+        self.assertTrue(second["unread"])
+
+    def test_attribution_failure_does_not_block_sync(self):
+        self.r["item"]["notes"] = "New"
+        with patch.object(self.gh, "api", side_effect=ValueError("Unavailable")):
+            self.assertEqual(self.sync()["notes"], "New")
+        self.assertNotIn("parts", self.read()["activity"][0])
+        self.assertEqual(self.m["sync_all"](), [])
+        self.assertEqual(self.read()["activity"][0]["parts"][0]["actor"], "")
+
+    def test_only_new_field_values_credit_the_creator(self):
+        self.r["item"]["meta"]["fields"] = {}
+        self.sync()
+        self.r["item"]["initialFields"] = {"Gate": (self.m["now"](), "andrew")}
+        self.r["item"]["meta"]["fields"]["Gate"] = "first"
+        (event,) = self.m["sync_all"]()
+        self.assertEqual(event["parts"][0]["actor"], "@andrew")
+        self.r["item"]["initialFields"] = {}
+        self.r["item"]["meta"]["fields"]["Gate"] = "later"
+        (event,) = self.m["sync_all"]()
+        self.assertEqual(event["parts"][0]["actor"], "")
+
+    def test_item_creator_is_distinct_from_assignees(self):
+        item = copy.deepcopy(self.r["item"])
+        item["meta"].update(item="new", content="new", addedBy="andrew")
+        self.r["new"] = item
+        (entry,) = self.m["sync_all"]()
+        self.assertEqual(
+            entry["parts"], [{"message": "Added to board", "actor": "@andrew"}]
+        )
 
     def test_comment_pagination(self):
         def page(ids, more):
