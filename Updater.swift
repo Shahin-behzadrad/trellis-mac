@@ -87,11 +87,14 @@ struct TrellisUpdate {
     return data
   }
 
-  static func check(current: String, known: TrellisUpdate? = nil) async throws -> TrellisUpdate? {
+  static func check(
+    current: String, known: TrellisUpdate? = nil, manual: Bool = false
+  ) async throws -> TrellisUpdate? {
     // Poll the public permalink without loading the release page or using the REST API quota.
     // Share a cache key within each polling window so an older redirect cannot linger.
     let window = Int(Date().timeIntervalSince1970 / pollInterval)
-    let latest = URL(string: "https://github.com/\(repository)/releases/latest?check=\(window)")!
+    let check = manual ? UUID().uuidString : String(window)
+    let latest = URL(string: "https://github.com/\(repository)/releases/latest?check=\(check)")!
     var probe = request(to: latest)
     probe.httpMethod = "HEAD"
     let (_, reply) = try await URLSession.shared.data(for: probe, delegate: StopAtRedirect())
@@ -99,12 +102,11 @@ struct TrellisUpdate {
     try checkRateLimit(response)
     guard (300...399).contains(response.statusCode),
       let location = response.value(forHTTPHeaderField: "Location"),
-      let destination = URL(string: location, relativeTo: latest)?.absoluteURL
+      let destination = URL(string: location, relativeTo: latest)?.absoluteURL,
+      let version = releaseVersion(at: destination)
     else { throw URLError(.badServerResponse) }
-    guard let version = releaseVersion(at: destination),
-      version.compare(current, options: .numeric) == .orderedDescending
-    else { return nil }
-    if known?.version == version { return known }
+    guard version.compare(current, options: .numeric) == .orderedDescending else { return nil }
+    if !manual, known?.version == version { return known }
     let metadata = URL(string: "https://api.github.com/repos/\(repository)/releases/tags/v\(version)")!
     guard let update = try available(await fetch(metadata), current: current), update.version == version
     else { throw URLError(.badServerResponse) }

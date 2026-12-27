@@ -10,7 +10,7 @@ let path =
   + "/Library/Application Support/Trellis"
 let file = path + "/boards.json"
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler,
-  WKNavigationDelegate
+  WKNavigationDelegate, NSMenuItemValidation
 {
   var board: NSWindow!, main: WKWebView!, mini: WKWebView!, item: NSStatusItem!
   var last: Date?, settingsStamp: Date?, timer: Timer?, down: NSEvent?
@@ -34,6 +34,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   private var checkingUpdate = false, installing = false
   private var nextCheck = Date.distantPast
   private var updateRetry = TrellisUpdate.pollInterval
+  private var updateRateLimitedUntil = Date.distantPast
+  private var updateMenuItem: NSMenuItem?
+  private var manualCheckPending = false {
+    didSet {
+      updateMenuItem?.title = manualCheckPending ? "Checking for Updates…" : "Check for Updates…"
+    }
+  }
 
   func showUpdate(_ error: String = "") {
     guard ready else { return }
@@ -41,26 +48,70 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
          ["version": update?.version ?? "", "busy": installing, "error": error])
   }
 
-  func checkForUpdates() {
-    guard !checkingUpdate, !installing, Date() >= nextCheck,
+  @objc func checkForUpdatesFromMenu() {
+    guard !installing, !manualCheckPending else { return }
+    manualCheckPending = true
+    if Date() < updateRateLimitedUntil {
+      reportUpdateCheckFailure()
+      return
+    }
+    checkForUpdates(manual: true)
+  }
+
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    menuItem !== updateMenuItem || (!manualCheckPending && !installing)
+  }
+
+  private func reportUpdateCheck(_ title: String, _ detail: String) {
+    guard manualCheckPending else { return }
+    manualCheckPending = false
+    guard !installing else { return }
+    showMain()
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = detail
+    alert.addButton(withTitle: "OK")
+    alert.beginSheetModal(for: board)
+  }
+
+  private func reportUpdateCheckFailure() {
+    let detail = Date() < updateRateLimitedUntil
+      ? "GitHub is limiting update checks. Try again after "
+        + updateRateLimitedUntil.formatted(date: .omitted, time: .shortened) + "."
+      : "Trellis couldn’t contact GitHub or verify the latest release. Try again shortly."
+    reportUpdateCheck("Couldn’t check for updates", detail)
+  }
+
+  func checkForUpdates(manual: Bool = false) {
+    guard !checkingUpdate, !installing, manual || Date() >= nextCheck else { return }
+    guard
       let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    else { return }
+    else { reportUpdateCheckFailure(); return }
     checkingUpdate = true
     Task { @MainActor in
       defer { checkingUpdate = false }
       do {
-        let latest = try await TrellisUpdate.check(current: current, known: update)
+        let latest = try await TrellisUpdate.check(current: current, known: update, manual: manual)
         nextCheck = Date().addingTimeInterval(TrellisUpdate.pollInterval)
         updateRetry = TrellisUpdate.pollInterval
-        if !installing, latest?.version != update?.version {
+        if !installing {
+          let changed = latest?.version != update?.version
           update = latest
-          showUpdate()
+          if changed { showUpdate() }
+        }
+        if let latest {
+          reportUpdateCheck(
+            "Update available",
+            "Trellis \(latest.version) is available. Click Update on the board when you’re ready to install it.")
+        } else {
+          reportUpdateCheck(
+            "You’re up to date", "Trellis \(current) is the latest version available for this Mac.")
         }
       } catch {
         updateRetry = min(updateRetry * 2, 15 * 60)
-        nextCheck = max(
-          Date().addingTimeInterval(updateRetry),
-          (error as? TrellisUpdate.RateLimited)?.retryAfter ?? .distantPast)
+        updateRateLimitedUntil = (error as? TrellisUpdate.RateLimited)?.retryAfter ?? .distantPast
+        nextCheck = max(Date().addingTimeInterval(updateRetry), updateRateLimitedUntil)
+        reportUpdateCheckFailure()
       }
     }
   }
@@ -465,6 +516,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       m.addItem(.separator())
     }
     let app = submenu("Trellis")
+    updateMenuItem = app.addItem(
+      withTitle: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "")
+    updateMenuItem?.target = self
+    app.addItem(.separator())
     app.addItem(
       withTitle: "Hide Trellis", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     app.addItem(

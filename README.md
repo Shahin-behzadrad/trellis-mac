@@ -24,6 +24,8 @@ This builds and locally signs the app, installs it in `~/Applications`, and open
 
 Trellis 1.5.3 and later check for releases at launch and about every 30 seconds while running. After connection failures, checks back off and resume automatically. This works with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
 
+Starting with 1.5.4, choose **Trellis → Check for Updates…** to check immediately and see the result. Use **Update** on the board when you’re ready to install a release.
+
 Versions 1.5.0 and 1.5.1 check every four hours. Quit and reopen Trellis to check immediately from either version.
 
 The app folder must be writable. To update older builds or rebuild from source, quit Trellis, run `git pull --ff-only` and rerun `./install.sh`.
