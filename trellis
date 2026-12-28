@@ -936,6 +936,7 @@ def sync_board(ident):
                     attribution.attribute(entry)
             record(None, [Change(text) for text in gh.board_changes(config, g)])
             dest["github"].update(g, error=" · ".join(failures)[:400])
+            dest["github"].pop("timeouts", None)
             for t in list(dest["tasks"]):
                 if t["id"] in created:
                     t["remote"] = created[t["id"]]
@@ -981,10 +982,18 @@ def sync_board(ident):
                 dest["activity"] = (entries + dest.get("activity", []))[:150]
         write(stamp, dict(last=checked))
         return entries
+    except gh.SlowResponse as e:
+        with locked() as db:
+            g = get(db["projects"], ident)["github"]
+            # One slow sync usually recovers by itself. Report the second in a row.
+            g["timeouts"] = min(g.get("timeouts", 0) + 1, 2)
+            if g["timeouts"] > 1:
+                g["error"] = str(e) + " Trellis will retry automatically."
     except Exception as e:
         with locked() as db:
             dest = get(db["projects"], ident)
             dest["github"]["error"] = str(e)[:400]
+            dest["github"].pop("timeouts", None)
 
 
 def sync_all(ident=None):

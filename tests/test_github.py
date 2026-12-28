@@ -1,5 +1,6 @@
 import os
 import runpy
+import subprocess
 import tempfile
 import unittest
 import copy
@@ -45,6 +46,7 @@ class Integration(unittest.TestCase):
             )
         }
         self.calls = []
+        self.request = self.gh.api
         self.history = {"id": "i", "timelineItems": {"nodes": []}}
         self.lookups = []
 
@@ -422,6 +424,48 @@ class Integration(unittest.TestCase):
         t = self.read()["tasks"][0]
         self.assertEqual((t["title"], t["notes"]), ("Local", "Old"))
         self.assertIn("offline", self.read()["github"]["error"])
+
+    def test_slow_reads_retry_once_and_writes_never_repeat(self):
+        slow = subprocess.TimeoutExpired("gh", 35)
+        reply = subprocess.CompletedProcess("gh", 0, '{"data":{"ok":1}}', "")
+        for query, replies, calls in [
+            ("query{viewer{login}}", [slow, reply], 2),
+            ("query{viewer{login}}", [slow, slow], 2),
+            ("mutation{x}", [slow, reply], 1),
+        ]:
+            with self.subTest(query=query, calls=calls), patch.object(
+                self.gh.Path, "is_file", return_value=True
+            ), patch.object(self.gh.subprocess, "run", side_effect=replies) as run:
+                if calls == 2 and reply in replies:
+                    self.assertEqual(self.request(query), {"ok": 1})
+                else:
+                    with self.assertRaises(self.gh.SlowResponse) as caught:
+                        self.request(query)
+                    self.assertNotIn("Command", str(caught.exception))
+                self.assertEqual(run.call_count, calls)
+
+    def test_only_a_second_slow_sync_in_a_row_is_an_error(self):
+        t = self.sync()
+        self.save(id=t["id"], title="Local")
+
+        def fail(error):
+            with patch.object(self.gh, "fetch", side_effect=error):
+                self.m["sync_all"]()
+            return self.read()["github"]["error"]
+
+        slow = self.gh.SlowResponse("Too long.")
+        self.assertEqual(fail(slow), "")
+        self.assertEqual(self.read()["tasks"][0]["title"], "Local")
+        self.sync()
+        self.assertEqual(self.calls[-1][1]["input"]["title"], "Local")
+        # The successful sync above starts the count again.
+        self.assertEqual(fail(slow), "")
+        self.assertEqual(fail(slow), "Too long. Trellis will retry automatically.")
+        self.sync()
+        # Other failures show at once, and one slow sync does not hide them.
+        self.assertEqual(fail(ValueError("No access")), "No access")
+        self.assertEqual(fail(slow), "No access")
+        self.assertEqual(fail(slow), "Too long. Trellis will retry automatically.")
 
     def test_archived_cards_stay_linked(self):
         t = self.sync()

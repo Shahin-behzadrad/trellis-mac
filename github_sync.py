@@ -53,6 +53,10 @@ def options(field):
     return result
 
 
+class SlowResponse(subprocess.SubprocessError):
+    """GitHub gave no answer in time. Not a rejection, so callers can try again."""
+
+
 def api(query, **variables):
     gh = next(
         (
@@ -68,15 +72,28 @@ def api(query, **variables):
     )
     if not gh:
         raise ValueError("Install GitHub CLI and sign in with project access.")
-    r = subprocess.run(
-        [gh, "api", "--hostname", "github.com", "graphql", "--input", "-"],
-        input=json.dumps(dict(query=query, variables=variables)),
-        text=True,
-        capture_output=True,
-        timeout=35,
-        cwd=Path.home(),
-        env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
-    )
+    # A timed-out write may still have reached GitHub. Only repeat reads.
+    attempts = 1 if query.lstrip().startswith("mutation") else 2
+    while True:
+        attempts -= 1
+        try:
+            r = subprocess.run(
+                [gh, "api", "--hostname", "github.com", "graphql", "--input", "-"],
+                input=json.dumps(dict(query=query, variables=variables)),
+                text=True,
+                capture_output=True,
+                timeout=35,
+                cwd=Path.home(),
+                env={
+                    **os.environ,
+                    "GH_PROMPT_DISABLED": "1",
+                    "GH_NO_UPDATE_NOTIFIER": "1",
+                },
+            )
+            break
+        except subprocess.TimeoutExpired:
+            if not attempts:
+                raise SlowResponse("GitHub took too long to respond.") from None
     if r.returncode:
         raise ValueError(
             (

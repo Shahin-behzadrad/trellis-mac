@@ -181,6 +181,7 @@ function receive(data, mine) {
       if (!modal.querySelector("[name=destination]")?.value) hub="inbox";
       else {active=modal.querySelector("[name=destination]").value; reset()}
     }
+    const checked = pending === "sync";
     pending = false;
     if (modal.open && editing?.kind === "project" && !editing.id) {
       active = db.projects.at(-1)?.id;
@@ -192,6 +193,8 @@ function receive(data, mine) {
     toast(
       justSynced?.error
         ? "GitHub sync needs attention"
+        : checked && justSynced?.timeouts
+          ? "GitHub is slow to respond. Trying again shortly."
         : justSynced?.pending
           ? "Saved · Changes queued"
           : "Saved",
@@ -1518,7 +1521,7 @@ function manage() {
 }
 function commit(op, data) {
   if (pending) return;
-  pending = true;
+  pending = op;
   send(op, data);
 }
 function saveTask(task, project = p.id) {
