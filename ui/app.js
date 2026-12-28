@@ -137,7 +137,7 @@ let db,
   q = "",
   filter = "",
   miniFilter = "",
-  collapsed = innerWidth < 1220,
+  collapsed = false,
   projectsMenu = false,
   pending = false,
   editing,
@@ -153,6 +153,7 @@ function remember() {
 }
 function receive(data, mine) {
   if (data.error) {
+    pendingUndo = unsavedKey = null;
     pending = false;
     toast(data.error);
     return;
@@ -171,8 +172,17 @@ function receive(data, mine) {
   db = data;
   const profileAdded = mine && editing?.kind === "claudeProfile";
   if (mine) {
+    if (unsavedKey) persist(unsavedKey, null);
+    unsavedKey = null;
+    undoEdit = pendingUndo;
+    pendingUndo = null;
+    batch.clear();
+    if (modal.open && editing?.kind === "capture") {
+      if (!modal.querySelector("[name=destination]")?.value) hub="inbox";
+      else {active=modal.querySelector("[name=destination]").value; reset()}
+    }
     pending = false;
-    if (editing?.kind === "project" && !editing.id) {
+    if (modal.open && editing?.kind === "project" && !editing.id) {
       active = db.projects.at(-1)?.id;
       reset();
     }
@@ -197,6 +207,7 @@ function receive(data, mine) {
   remember();
   render();
   if (profileAdded) connection();
+  if(queuedSelection){captureSelection(queuedSelection);queuedSelection=null}
   if (modal.open && p?.github) {
     if ($("#events")) drawActivity();
     if ($("#discussion")) drawDiscussion();
@@ -208,6 +219,8 @@ function receive(data, mine) {
   }
 }
 function reset() {
+  hub="";
+  batch.clear();
   view = "board";
   q = filter = miniFilter = "";
   projectsMenu = false;
@@ -268,7 +281,7 @@ function projects() {
         '<button data-act="project/' +
         x.id +
         '" class="project ' +
-        (p === x ? "sel" : "") +
+        (p === x && !hub ? "sel" : "") +
         '">' +
         projectMark(x) +
         '<span class="cut">' +
@@ -492,7 +505,7 @@ function drawDiscussion() {
   next.scrollTop = atBottom ? next.scrollHeight : top;
 }
 function ghStatus() {
-  if (p.demo) return "";
+  if (p.demo || p.inbox) return "";
   const g = p.github,
     attention = g && (g.error || g.conflicts || g.paused);
   return (
@@ -541,6 +554,7 @@ function render() {
     renderMini(tasks);
     return;
   }
+  const previousDay = $(".day")?.scrollTop || 0;
   let old = $(".lanes"),
     scroll = old?.scrollLeft || 0,
     tops = new Map(
@@ -555,7 +569,8 @@ function render() {
   const identityFocus = document.activeElement?.id === "appIdentity";
   root.className = collapsed ? "reduced" : "";
   root.innerHTML =
-    '<aside><div class="sidehead" data-drag>Projects' +
+    '<aside><div class="brand" data-drag><i class="logo"><b></b><b></b><b></b></i>Trellis</div>'+
+    workspaceNav()+'<div class="sidehead" data-drag>Projects' +
     small("create", "plus", "New project") +
     "</div><nav>" +
     projects() +
@@ -572,7 +587,7 @@ function render() {
     small("sidebar", "sidebar", "Toggle sidebar") +
     (collapsed ? updateButton() : "") +
     '<div class="crumb">' +
-    (p
+    (hub ? icon(hubs[hub][1]) + "Workspace" : p
       ? projectMark(p) +
         '<span class="cut">' +
         esc(p.name) +
@@ -580,15 +595,15 @@ function render() {
         demo(p)
       : "Projects") +
     '</div><div class="grow"></div>' +
-    '<label class="search">' +
+    (hub ? button("commands","search","Search or run a command","search") : '<label class="search">' +
     icon("search") +
     '<input id="search" autocomplete="off" placeholder="Search tasks" value="' +
     esc(q) +
-    '"><kbd>⌘ K</kbd></label>' +
+    '"></label>') + button("commands","","⌘ K","keycap","Command palette") +
     small("widget", "widget", "Show menu bar board") +
-    button("new", "plus", "New task", "primary") +
+    button(hub?"capture":"new", "plus", "New task", "primary") +
     "</header>" +
-    (p
+    (hub ? workspacePage() : p
       ? '<div class="heading"><div><h1>' +
         esc(p.name) +
         small("settings", "more", "Project settings") +
@@ -607,6 +622,7 @@ function render() {
         '<div class="tools">' +
         [
           ["board", "Board"],
+          ["list", "List"],
           ["date", "Roadmap"],
           ["archive", "Archive"],
         ]
@@ -660,7 +676,8 @@ function render() {
         button("manage", "folder", "Archived projects") +
         "</div>") +
     "</section>";
-  if (p) paint();
+  if (p && !hub) paint();
+  if (hub) $(".day").scrollTop = previousDay;
   if ($(".lanes")) $(".lanes").scrollLeft = scroll;
   document
     .querySelectorAll(".pile,.list")
@@ -668,7 +685,7 @@ function render() {
       const key = el.closest("[data-lane]")?.dataset.lane ?? "list";
       el.scrollTop = tops.get(key) ?? 0;
     });
-  if (focus) $("#search").focus();
+  if (focus) $("#search")?.focus();
   if (identityFocus) $("#appIdentity").focus();
   if (menuFocus === "checkForUpdates" && menu?.open) {
     $('#appMenu [data-act="checkForUpdates"]').focus();
@@ -691,21 +708,7 @@ function options(obj, val) {
 function matches(t) {
   return (
     t.archived === (view === "archive") &&
-    [
-      t.title,
-      t.owners,
-      t.remote?.number,
-      t.reason,
-      t.person,
-      t.notes,
-      t.tag,
-      t.date,
-      states[t.status],
-      ...(t.attachments || []).map((f) => f.name),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(q.toLowerCase()) &&
+    searchMatch(p,t,q) &&
     (!filter ||
       (filter === "high" && t.priority === "high") ||
       (filter === "future" && t.date > today() && t.status !== "done") ||
@@ -722,6 +725,7 @@ function matches(t) {
 }
 function paint() {
   const rows = p.tasks.filter(matches);
+  if (view==="list") {$("#content").innerHTML=listPage(rows);return}
   if (view === "board") {
     $("#content").innerHTML =
       '<div class="lanes" style="--lanes:' +
@@ -889,6 +893,7 @@ function card(t) {
         esc((t.reason || t.notes).split("\n")[0].replace(/[*`]/g, "")) +
         "</p>"
       : "") +
+    prBadge(t) +
     (meta ? '<div class="meta">' + meta + "</div>" : "") +
     "</div></button>"
   );
@@ -1033,7 +1038,8 @@ const submit = (t) =>
   "</button>";
 function newTask(status = "todo") {
   if (!installing && !modal.open) {
-    if (p) taskForm(null, status);
+    if (hub) quickCapture();
+    else if (p) taskForm(null, status);
     else projectForm();
   }
 }
@@ -1091,6 +1097,8 @@ function taskForm(id, status) {
     .join("");
   dialog(
     (id ? "Edit task" : "New task") + "  /  " + p.name,
+    (id ? '<div class="flex workbar">'+(!t.archived?button("startEditor","play",t.started?"Resume work":"Start working","secondary"):"")+button("plan","pin","Plan & handoff")+small("copyTask","copy","Copy as Markdown")+'</div>':
+      '<div class="flex templates">Templates'+["bug","feature","release"].map(k=>button("template/"+k,"",k)).join("")+"</div>")+
     '<label>Task<textarea name="title" rows="2" maxlength="256" required placeholder="What needs to happen?">' +
       esc(t.title) +
       "</textarea></label>" +
@@ -1130,6 +1138,8 @@ function taskForm(id, status) {
       '</div></div><textarea id="notesEditor" name="notes" rows="5" maxlength="65536" placeholder="Context, acceptance criteria, links and decisions…">' +
       esc(t.notes) +
       '</textarea><div id="notesPreview" class="markdown" dir="auto" tabindex="0" hidden></div></div>' +
+      (t.issue?button("capturedIssue","github","Open captured issue","secondary"):"")+
+      privateFields(t)+
       '<div class="attachments"><div class="filetools">' +
       button("chooseFiles", "clip", "Attach files") +
       button("pasteFiles", "paste", "Paste") +
@@ -1203,6 +1213,7 @@ function taskForm(id, status) {
       submit(id ? "Save changes" : "Create task"),
     "taskform",
   );
+  initTask();
   notesMode(Boolean(p.github && t.notes?.trim()));
   if (t.remote?.url) {
     const body = modal.querySelector(".body");
@@ -1241,7 +1252,7 @@ function formatBytes(n) {
 }
 function drawFiles() {
   const list = $("#filelist");
-  if (!list || editing?.kind !== "task") return;
+  if (!list || !["task","capture"].includes(editing?.kind)) return;
   list.innerHTML = editing.files
     .map((f) => {
       const removed = editing.detach.includes(f.id);
@@ -1300,7 +1311,10 @@ function detachFile(id) {
   drawFiles();
 }
 modal.addEventListener("close", () => {
-  if (!modal.open && !widget) send("endFiles");
+  if (!modal.open && !widget) {
+    send("endFiles");
+    if(!pending)editing=null;
+  }
 });
 function updateStatus() {
   const f = modal.querySelector("form").elements,
@@ -1361,7 +1375,7 @@ function projectForm(x) {
         .join("") +
       "</div>" +
       field(
-        "Claude Code folder",
+        "Project folder",
         "path",
         x?.path,
         4096,
@@ -1371,6 +1385,11 @@ function projectForm(x) {
       button("folder", "folder", "Choose folder", "secondary") +
       button("unlink", "", "Unlink") +
       "</div>" +
+      workPreferences(x)+
+      field("Custom assistant executable (optional)","customCLI",x?.customCLI,4096,'placeholder="/absolute/path/to/assistant"')+
+      (x?.github?dropdown("Automatic GitHub moves","rules",{off:"Off",review:"Review changes only",deploy:"Successful deployments only",both:"Review and deployment changes"},x.rules||"off")+
+        "<p>These moves sync to GitHub. New open PRs go to Waiting, requested changes to In progress, successful staging to On staging and production to Done.</p>":"")+
+
       dropdown("Claude account", "claudeProfile", Object.fromEntries([
         ["", "Default account"],
         ...(db.claudeProfiles || []).map(({id, name}) => [id, name]),
@@ -1471,12 +1490,20 @@ function commit(op, data) {
   send(op, data);
 }
 function saveTask(task, project = p.id) {
+  const old = db.projects.find(x=>x.id===project)?.tasks.find(t=>t.id===task.id);
+  if(old && !task.uploads?.length && !task.detach?.length && !old.repeat){
+    const inverse={id:old.id,version:old.version+1};
+    for (const k of ["status","reason","person","archived","title","notes","date","priority","tag","cover","owners","privateNote","checklist","handoff","snooze","remind","depends","pr","preview","repeat","pinned"])
+      if(k in task || ["reason","person","remind","snooze","pinned"].includes(k))inverse[k]=old[k]??(k==="pinned"?false:"");
+    pendingUndo={project,task:inverse};
+  }
   commit("save", { project, task });
 }
 modal.onsubmit = (e) => {
   e.preventDefault();
   if (!editing) return;
   let data = Object.fromEntries(new FormData(e.target));
+  if (submitWorkspace(data)) return;
   if (editing.kind === "claudeProfile") {
     commit("claudeProfile", {name: data.name});
     return;
@@ -1525,7 +1552,8 @@ document.addEventListener("click", (e) => {
   let target = e.target.closest("[data-act]");
   if (target?.dataset.act === "markdownLink") e.preventDefault();
   if (!target || pending) return;
-  let [a, id] = target.dataset.act.split("/");
+  let [a, id, other] = target.dataset.act.split("/");
+  if (!widget && workspaceAction(a,id,other,target)) return;
   if (widget && ["open", "new", "task"].includes(a)) {
     send("open", { id: p?.id || "", task: id || "", add: a === "new" });
     return;
@@ -1651,10 +1679,11 @@ document.addEventListener("click", (e) => {
       break;
     case "sidebar":
       collapsed = !collapsed;
+      if(window.nativeHost)send("sidebar",{collapsed});
       render();
       break;
     case "view":
-      view = id;
+      view = id;batch.clear();
       render();
       break;
     case "manage":
@@ -1761,9 +1790,9 @@ document.addEventListener("input", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.metaKey && e.key === "k" && !modal.open && !widget) {
     e.preventDefault();
-    $("#search")?.select();
+    paletteOpen();
   }
-  if (e.metaKey && e.key === "Enter" && modal.open && editing)
+  if (e.metaKey && e.key === "Enter" && modal.open && editing && editing.kind!=="commands")
     modal.querySelector("form").requestSubmit();
   if (e.key === "Escape" && !modal.open) {
     const menu = $("#appMenu");
@@ -1822,7 +1851,12 @@ document.addEventListener("drop", (e) => {
   let status = e.target.closest("[data-lane]")?.dataset.lane;
   const t = p.tasks.find((x) => x.id === dragId);
   unhighlight();
-  if (!t || !status || status === t.status) return;
+  if (!t || !status) return;
+  if(status===t.status){
+    const before=e.target.closest(".card")?.dataset.act.split("/")[1];
+    if(before!==t.id)commit("order",{project:p.id,id:t.id,before:before||"",rev:db.rev});
+    return;
+  }
   if (["blocked", "waiting"].includes(status)) taskForm(t.id, status);
   else
     saveTask({

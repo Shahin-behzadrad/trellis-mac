@@ -1,6 +1,10 @@
 """GitHub Projects v2 transport. Uses the user's existing GitHub CLI credentials."""
 
-import hashlib, json, os, re, subprocess
+import hashlib
+import json
+import os
+import re
+import subprocess
 from pathlib import Path
 from activity import Change
 
@@ -115,17 +119,62 @@ QUERY = """query($id:ID!,$cursor:String){
  views(first:100){nodes{id name updatedAt}}
  field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
  items(first:80,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
-  id isArchived creator{login}
+  id isArchived updatedAt creator{login}
   fieldValues(first:30){nodes{...on ProjectV2ItemFieldValueCommon{
     createdAt updatedAt creator{login} field{...on ProjectV2FieldCommon{name}}}}}
   status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{optionId name}}
   area:fieldValueByName(name:"Area"){...on ProjectV2ItemFieldSingleSelectValue{name}}
   content{__typename
-   ...on DraftIssue{id title body assignees(first:10){nodes{login}}}
-   ...on Issue{id title body url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
-   ...on PullRequest{id title body url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
+   ...on DraftIssue{id title body createdAt updatedAt assignees(first:10){nodes{login}}}
+   ...on Issue{id title body createdAt updatedAt url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
+   ...on PullRequest{id title body createdAt updatedAt url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
   }
  }}}}}""".replace("COMMENTS", COMMENT_FIELDS)
+
+
+# Keep ordinary Projects sync available to accounts without checks access.
+PR_FIELDS = """headRefName reviewDecision mergeable additions deletions changedFiles
+ reviewRequests(first:30){nodes{requestedReviewer{...on User{login}}}}
+ commits(last:1){nodes{commit{statusCheckRollup{state} abbreviatedOid}}} """
+QUERY_PR = QUERY.replace(
+    "...on PullRequest{id title", "...on PullRequest{" + PR_FIELDS + "id title"
+)
+
+
+DEPLOY_FIELDS = """deployments(first:5,orderBy:{field:CREATED_AT,direction:DESC}){
+ nodes{environment latestStatus{state environmentUrl createdAt}}}"""
+QUERY_DEPLOY = QUERY_PR.replace("abbreviatedOid", "abbreviatedOid " + DEPLOY_FIELDS)
+
+
+def pr_details(content):
+    commits = content.get("commits", {}).get("nodes", [])
+    last = commits[-1]["commit"] if commits else {}
+    deployments = []
+    for deployment in (last.get("deployments") or {}).get("nodes", []):
+        current = deployment.get("latestStatus") or {}
+        deployments.append(
+            {
+                "environment": deployment["environment"],
+                "state": current.get("state", "PENDING"),
+                "at": current.get("createdAt", ""),
+                "url": current.get("environmentUrl") or "",
+            }
+        )
+    return dict(
+        deployments=deployments,
+        branch=content.get("headRefName", ""),
+        review=content.get("reviewDecision"),
+        conflicts=content.get("mergeable") == "CONFLICTING",
+        reviewers=[
+            (r.get("requestedReviewer") or {}).get("login", "")
+            for r in content.get("reviewRequests", {}).get("nodes", [])
+        ],
+        checks=(last.get("statusCheckRollup") or {}).get("state"),
+        commit=last.get("abbreviatedOid", ""),
+        additions=content.get("additions"),
+        deletions=content.get("deletions"),
+        files=content.get("changedFiles"),
+    )
 
 
 def discussion(content):
@@ -174,6 +223,9 @@ def decode(item, opts):
     marker = MARKER.search(body)
     meta = dict(
         item=item["id"],
+        itemUpdatedAt=item["updatedAt"],
+        createdAt=content["createdAt"],
+        updatedAt=content["updatedAt"],
         addedBy=(item.get("creator") or {}).get("login", ""),
         comments=discussion(content),
         issueState=content.get("state"),
@@ -191,6 +243,8 @@ def decode(item, opts):
         assignees=[x["login"] for x in content["assignees"]["nodes"]],
         unassigned=not status,
     )
+    if content["__typename"] == "PullRequest" and "headRefName" in content:
+        meta["pull"] = pr_details(content)
     return dict(
         meta=meta,
         # A field value's creator only identifies its initial assignment.
@@ -216,8 +270,16 @@ def fetch(ident, retries=2):
     first = None
     cursor = None
     rows = {}
+    queries = [QUERY_DEPLOY, QUERY_PR, QUERY]
     while True:
-        response = api(QUERY, id=ident, cursor=cursor)
+        while True:
+            try:
+                response = api(queries[0], id=ident, cursor=cursor)
+                break
+            except ValueError:
+                if len(queries) == 1:
+                    raise
+                queries.pop(0)
         project = response["node"]
         if not project or not project.get("field"):
             raise ValueError(
@@ -467,6 +529,23 @@ def incoming(t, row, viewer):
                 }.get(state, ""),
             )
         )
+    if old.get("pull") and meta.get("pull"):
+        before, after = old["pull"], meta["pull"]
+        if (
+            after.get("checks") in ("FAILURE", "ERROR")
+            and before.get("checks") != after["checks"]
+        ):
+            changes.append(Change("Pull request checks failed"))
+        if after.get("review") and before.get("review") != after["review"]:
+            changes.append(
+                Change("Review: " + after["review"].lower().replace("_", " "))
+            )
+        if (
+            viewer
+            and viewer in after.get("reviewers", [])
+            and viewer not in before.get("reviewers", [])
+        ):
+            changes.append(Change("Requested your review"))
     if "fields" in old:
         current = meta.get("fields", {})
         for key in sorted(old["fields"].keys() | current.keys()):

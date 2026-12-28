@@ -7,6 +7,8 @@ import WidgetKit
 struct TaskRow: Decodable, Identifiable {
   let id, title, status, reason, person: String
   var owners: String? = nil
+  var pinned: Bool? = nil
+  var remind: String? = nil
   var owner: String {
     let names = (owners ?? person).split(separator: ",").map {
       $0.trimmingCharacters(in: .whitespaces)
@@ -149,6 +151,33 @@ enum Store {
         "at": stamp, "by": "Widget", "action": "Moved", "reason": reason, "status": status,
         "person": person,
       ], at: 0)
+    if status == "done" {
+      for key in ["pinned","snooze","remind","started"] { row.removeValue(forKey:key) }
+      if let cadence=row["repeat"] as? String, ["daily","weekly","monthly"].contains(cadence),
+         github == nil, row["repeated"] == nil {
+        let calendar=Calendar(identifier:.gregorian)
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.dateFormat="yyyy-MM-dd"
+        let base=max(Date(),formatter.date(from:row["date"] as? String ?? "") ?? Date())
+        if let next=calendar.date(byAdding:cadence=="monthly" ? .month : .day,value:cadence=="weekly" ? 7 : 1,to:base) {
+          let key=String(UUID().uuidString.lowercased().replacingOccurrences(of:"-",with:"").prefix(10))
+          var copy=row.filter { ["title","notes","tag","priority","cover","repeat","person"].contains($0.key) }
+          copy["checklist"]=(row["checklist"] as? String ?? "").replacingOccurrences(of:"(?im)^- \\[x\\]",with:"- [ ]",options:.regularExpression)
+          copy["id"]=key
+          copy["created"]=stamp
+          copy["updated"]=stamp
+          copy["version"]=1
+          copy["status"]="todo"
+          copy["reason"]=""
+          copy["archived"]=false
+          copy["date"]=formatter.string(from:next)
+          copy["history"]=[["at":stamp,"by":"Repeat","action":"Created","reason":"","status":"todo","person":person]]
+          tasks.append(copy)
+          row["repeated"]=key
+        }
+      }
+    }
     row["status"] = status
     row["version"] = version + 1
     row["updated"] = stamp
@@ -337,7 +366,11 @@ struct BoardWidget: View {
       HStack(spacing: 6) {
         Link(destination: link(p, row.id)) {
           VStack(alignment: .leading, spacing: 3) {
-            Text(row.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            HStack(spacing:4) {
+              if row.pinned == true { Image(systemName:"pin.fill").foregroundStyle(accent) }
+              if !(row.remind ?? "").isEmpty { Image(systemName:"bell").foregroundStyle(accent) }
+              Text(row.title).lineLimit(1)
+            }.font(.system(size: 13, weight: .semibold))
             HStack(spacing: 4) {
               Image(systemName: row.symbol).foregroundStyle(row.tint)
               Text(statusName(row.status)).fixedSize().foregroundStyle(row.tint)

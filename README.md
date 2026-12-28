@@ -32,6 +32,47 @@ Versions 1.5.0 and 1.5.1 check every four hours. Quit and reopen Trellis to chec
 
 The app folder must be writable. To update older builds or rebuild from source, quit Trellis, run `git pull --ff-only` and rerun `./install.sh`.
 
+## Developer workspace in 1.6.1
+
+![Today with fictional Orbit Studio and Northwind tasks](docs/today.png)
+
+Trellis opens on **Today**. The glass sidebar uses AppKit on macOS 26 and later, with a translucent material on older systems. The board and dialogs use WebKit. Reduce Transparency is supported.
+
+- **Today** pulls together unfinished work across active boards, including deadlines, priorities, personal reminders, completed dependencies, and GitHub attention items. The demo drops out once you have another active board. **All tasks** switches to **Assigned to me**, which keeps local boards, personal pins, reminders and review requests in view.
+- **Latest updates** on Today shows the five most recent tasks and GitHub items, including completed work, grouped by project. Choose **Last modified** or **Last created**, filter to one project, or select **Show more** to go further back. Click an item to edit it or its project name to open the board. After sync, GitHub items use their original creation dates. Last modified includes issue edits, project changes and local edits.
+- **My Focus** collects pinned tasks. The first three appear on Today. **Focus mode** shows one task, its links, handoff and steps. Use **Standup** for an editable, local Markdown summary of today’s completions, current work and blockers.
+- **Inbox** combines private captures with unread task activity. **Follow up** collects waiting, blocked and reminder tasks, plus tasks with completed dependencies.
+- **⌥ ⇧ Space** opens Quick Capture while Trellis runs. Change or disable the shortcut in that dialog. **File → Quick Capture** works even if the global shortcut is taken. Try `Fix navbar !high tomorrow`. Trailing `today`, `tomorrow`, `!high` and `!low` set the date or priority. Paste a screenshot, drop a file, paste a GitHub item URL, or choose **Services → Capture in Trellis** on selected text in a compatible app. The default destination creates a local Inbox board on first use. Choosing a GitHub project creates a shared draft on sync.
+- **⌘ K** opens the command palette. Try `is:waiting`, `priority:high due:today`, `project:orbit`, `assigned:me`, `has:pr` or `is:pinned`. Pin a query to save it locally. Try `start navbar`, `codex navbar`, `branch navbar`, `pin navbar`, `remind navbar` or `stage navbar`. Branch and stage commands open a review step.
+- Inside a project, drag within a column to reorder locally. **List** supports multi-select for priority, date, completion and archiving. **⌘ Z** outside the editor undoes the last ordinary single-card edit or move when the version still matches. Attachments, batches, recurrence and Git operations are excluded.
+- **Plan & handoff** in a task holds local pins, one prerequisite, subtasks, reminders, private notes, preview links and handoffs. Use one step per line. Local tasks can repeat on completion. Due dates alone never send alerts. Allow macOS notifications for scheduled reminders. Dependency alerts require Trellis to be running. Reopen an unsaved task to restore its text fields from local WebKit storage. Files need to be attached again.
+
+### Start and resume development
+
+Open the **…** beside a project title to link the repository and set editor, terminal and assistant defaults. Select **▶** beside a task or **Start working** in its editor. Review the current branch and uncommitted file count before continuing. Choose the active folder, create or switch a local branch, or create a separate worktree from HEAD. Branch switching requires a clean working tree. Trellis-created worktrees live under `~/Library/Application Support/Trellis/worktrees/` and remain on disk until you remove them with Git. Resume verifies the saved branch. Starting moves the task to In progress where available, including on connected GitHub boards.
+
+The default opens no external tools. Choose Terminal or iTerm2 and an installed Claude Code, Codex or Gemini CLI, or provide an absolute path to a trusted custom executable that accepts a prompt as its first argument. Trellis opens an interactive session with selected task data, including the description, checklist and latest handoff. A custom executable receives the same data. The separate Claude startup hook can add board context. Private notes stay out of automatic prompts. They remain readable by local tools with access to the board store. **Resume** uses saved handoffs and Git state. It does not import AI chat transcripts or infer test results.
+
+From a linked folder, the bundled CLI can record sessions without opening an editor.
+
+```sh
+T="$HOME/Applications/Trellis.app/Contents/Resources/trellis"
+"$T" start TASK_ID
+"$T" start TASK_ID --mode tree --branch task/my-feature
+"$T" checkpoint TASK_ID --note "Fixed validation. Next, run the integration suite."
+"$T" resume TASK_ID
+"$T" finish TASK_ID
+```
+
+An optional local MCP server runs over stdio with the command `trellis mcp` from a linked folder. Configure your client with the absolute executable path above and argument `mcp`. It exposes `list_tasks`, `show_task` and `checkpoint` for that project. No client configuration is modified automatically.
+
+### GitHub development status
+
+Pull requests on connected GitHub Projects show available branch, review, merge conflict, changed file, check and deployment information. The latest commit supplies the combined checks and up to five recent deployments. Trellis falls back to simpler queries if permissions are insufficient. Manually entered PR and preview links are bookmarks.
+
+**Automatic GitHub moves** in project settings defaults to **Off**. Review rules move newly imported open PRs awaiting review to Waiting and newly requested changes to In progress. Deployment rules use the newest applicable successful deployment to `staging` or `production` on the PR head commit to move cards to On staging or Done. These changes queue for shared sync. Rules skip missing columns, blocked or completed work, conflicting edits and concurrent status moves.
+
+
 ## Start a board
 
 1. **Add project** creates a personal board. Choose a folder if you want to use Claude Code there. The Orbit Studio demo is fictional and starts unlinked. Hide it in **Manage projects**.
@@ -68,7 +109,9 @@ To add the native desktop widget, Control-click the wallpaper, choose **Edit Wid
 | Shortcut | Action |
 | --- | --- |
 | ⌘ N | Create a task |
-| ⌘ K | Search |
+| ⌘ K | Command palette and cross-project search |
+| ⌘ ⇧ N | Quick capture |
+| ⌥ ⇧ Space | Global quick capture while running |
 | ⌘ Return | Save the editor |
 | ⌘ J | Show or hide the menu bar dropdown |
 | ⌘ 0 | Open the board |
@@ -113,11 +156,11 @@ Comments and activity are stored with your local board and backups. Comment bodi
 
 Trellis stores boards locally. Linked projects use your GitHub CLI credentials for sync. The optional [SessionStart hook](https://code.claude.com/docs/en/hooks#sessionstart) adds project data to Claude Code’s model context. Only link boards whose contents you are willing to share with your configured Claude provider. Keep secrets out of cards.
 
-- The hook matches the session working directory to the most specific linked folder, including its subfolders. Worktrees outside that folder are separate. Unlinked folders and archived projects provide no context.
+- The hook matches the session working directory to the most specific linked folder, including its subfolders. Trellis-created worktrees are associated with their project. Other external worktrees are separate. Unlinked folders and archived projects provide no context.
 - The summary contains active card IDs, states, dates, titles, people, short reasons and attachment counts. It prioritizes dated, unfinished work and stops around 24,000 characters. Claude can refresh the list or read notes and history on demand. A session must allow the hook, and command execution follows normal Claude Code permissions.
 - Enabling the hook adds a command to `~/.claude/settings.json`. Trellis applies the setting to named profiles when launching them. Boards assigned to a named account only share startup context with its profile when the hook is enabled. Existing hooks are preserved. The first existing settings file in each location is backed up as `settings.before-trellis.json`. Treat that copy as sensitive. Disable the hook from the same panel before removing Trellis.
 - Board data is plain JSON at `~/Library/Application Support/Trellis/boards.json`. The app uses a file lock, atomic writes, per-card versions, a previous copy and up to 60 daily snapshots on days with changes. Include this folder in your backups. To restore, quit Trellis, disable background sync and pause CLI writes, keep a copy of the current file, then copy the desired snapshot over `boards.json`.
-- Project scoping helps keep context relevant. Anyone who can access your user files can read the local store. The app does not import historical Claude chats or automatically detect deployments.
+- Project scoping helps keep context relevant. Anyone who can access your user files can read the local store. The app does not import historical Claude chats.
 
 ## Command line
 
@@ -142,10 +185,12 @@ Replace `TASK_ID` with the returned ID and `ATTACHMENT_ID` with a file ID from `
 
 ## Development
 
-The Swift host in `main.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. The sync transport is in `github_sync.py` and event attribution is in `activity.py`. Native alerts are in `Notifications.swift`. The updater in `Updater.swift` expects a stable GitHub release tagged `vX.Y.Z` with a `Trellis-X.Y.Z-arm64.zip` asset containing `Trellis.app` at its root. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
+The Swift host in `main.swift`, `Workspace.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. `workflow.py` handles local planning, Git workspaces, assistant handoffs and MCP. The sync transport is in `github_sync.py` and event attribution is in `activity.py`. Native alerts are in `Notifications.swift`. The updater in `Updater.swift` expects a stable GitHub release tagged `vX.Y.Z` with a `Trellis-X.Y.Z-arm64.zip` asset containing `Trellis.app` at its root. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
 
 ```sh
 /usr/bin/python3 tests/test_trellis.py
+/usr/bin/python3 tests/test_workflow.py
+xcrun swift tests/Workspace.swift
 /usr/bin/python3 tests/test_github.py
 ./tests/widget.sh
 xcrun swift tests/ColumnOrder.swift

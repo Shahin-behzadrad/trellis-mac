@@ -1,0 +1,701 @@
+/* The sidebar sits above the native glass. Keep all controls legible on a bright desktop. */
+:root {
+  --bg: #131522;
+  --text: #fafaff;
+  --sub: #c0c3d6;
+  --dim: #a2a9bf;
+  --accent: #c6caff;
+  --line: #e4edff1a;
+  --edge: inset 0 1px 0 #fff1, inset 0 0 0 1px #e4ecff12;
+  --pad: clamp(20px, 2.4vw, 40px);
+}
+#root {
+  background:
+    radial-gradient(ellipse at 2% 5%, #6447b04d, transparent 50%),
+    radial-gradient(ellipse at 91% -14%, #3b83ad4d, transparent 55%),
+    radial-gradient(ellipse at 85% 115%, #51528538, transparent 55%),
+    linear-gradient(132deg, #111320ae, #0c1021eb 65%, #0d1122dd);
+}
+.mini #root {
+  background: linear-gradient(140deg, #2c2d44f5, #181c2bf8);
+}
+aside {
+  background: linear-gradient(145deg, #ffffff0b, #a4bcff08);
+  border: none;
+  box-shadow:
+    var(--edge),
+    0 6px 22px #03061a24;
+  border-radius: 21px;
+  margin: 8px;
+  padding: 35px 11px 9px;
+  width: 218px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 22px;
+  letter-spacing: -0.8px;
+  font-weight: 700;
+  padding: 5px 12px 24px;
+}
+.workspaceNav {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 21px;
+}
+.workspaceNav button,
+.project {
+  border-radius: 12px;
+  padding: 10px 12px;
+  gap: 11px;
+  color: #e0e1f1;
+}
+.workspaceNav button span {
+  margin-left: auto;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.workspaceNav button svg {
+  color: #b6c4ff;
+}
+.workspaceNav button:first-child svg {
+  color: #ffdc91;
+}
+.workspaceNav button:nth-child(3) svg {
+  color: #94e4d9;
+}
+.workspaceNav button:last-child svg {
+  color: #edb9dd;
+}
+.project.sel,
+.workspaceNav .selected,
+.commands .chosen {
+  background: linear-gradient(110deg, #c7c0ff38, #afbaff24);
+  box-shadow:
+    var(--edge),
+    0 3px 8px #11122822;
+  color: white;
+}
+.sidehead {
+  color: var(--dim);
+  margin-bottom: 3px;
+}
+nav {
+  min-height: 44px;
+}
+.foot {
+  padding-top: 6px;
+}
+.foot button,
+.addproject {
+  padding: 9px 11px;
+}
+.appMenu {
+  margin-top: 5px;
+  padding-top: 5px;
+}
+.appIdentity .logo {
+  display: none;
+}
+.appLabel {
+  display: flex;
+  align-items: center;
+}
+.appVersion {
+  font-size: 12px;
+}
+header {
+  border: 0;
+  gap: 10px;
+  padding-top: 4px;
+  height: 72px;
+}
+header .square,
+.keycap,
+.glassButton,
+.search,
+.primary,
+.secondary,
+.gh,
+.link,
+.filter {
+  border-radius: 50px;
+  box-shadow:
+    var(--edge),
+    0 3px 9px #080c221f;
+  background: linear-gradient(150deg, #ffffff14, #ffffff09);
+  backdrop-filter: blur(20px) saturate(145%);
+  border: 0;
+}
+header .square {
+  width: 35px;
+  height: 35px;
+}
+.search {
+  width: min(235px, 22vw);
+  height: 35px;
+  color: var(--sub);
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 13px;
+}
+.keycap {
+  font-size: 12px;
+  color: var(--sub);
+  height: 35px;
+  white-space: nowrap;
+}
+.glassButton {
+  padding: 9px 15px;
+  font-size: 13px;
+  font-weight: 580;
+  background: #10172b69;
+  color: white;
+}
+.primary {
+  background: linear-gradient(150deg, #d9dbff, #adb5ff);
+  box-shadow:
+    inset 0 1px 1px #fff9,
+    0 3px 14px #8481f329;
+  color: #161731;
+}
+.primary:hover {
+  background: #e2e4ff;
+}
+.gh,
+.link,
+.filter {
+  padding: 8px 13px;
+}
+.heading {
+  padding: 19px var(--pad) 24px;
+}
+.tools {
+  gap: 4px;
+  border: none;
+  padding-bottom: 4px;
+}
+.tab,
+.tab.current {
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 22px;
+  margin: 0;
+}
+.tab.current {
+  color: white;
+  background: #d3d9ff1e;
+  box-shadow: var(--edge);
+}
+.tab:hover,
+.glassButton:hover,
+.keycap:hover,
+.search:hover {
+  background: #ffffff20;
+}
+.lanes {
+  gap: 14px;
+}
+.laneheader {
+  height: 57px;
+}
+.card,
+.sheet,
+.bulk {
+  background: linear-gradient(125deg, #d6e0ff14, #d6e6ff09), #1b20334d;
+  box-shadow:
+    var(--edge),
+    0 6px 18px #0409231f;
+  border-radius: 17px;
+}
+.card:hover {
+  background: #ffffff17;
+  box-shadow:
+    inset 0 0 0 1px #dde3ff38,
+    0 10px 20px #0002;
+}
+.pad {
+  padding: 14px;
+}
+.card p,
+.card .meta {
+  color: var(--sub);
+}
+.card strong {
+  letter-spacing: -0.2px;
+}
+.devline,
+.wrap,
+.plan blockquote {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.devline {
+  font-size: 12px;
+  color: #b9d1ff;
+  line-height: 1.55;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.day {
+  padding-top: 7px;
+}
+.dayinner {
+  max-width: 1380px;
+  margin: auto;
+}
+.dayhero {
+  isolation: isolate;
+  position: relative;
+  border-radius: 24px;
+  overflow: hidden;
+  min-height: 168px;
+  padding: 26px 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  background: linear-gradient(110deg, #36375f, #424f7c);
+  box-shadow:
+    var(--edge),
+    0 10px 25px #070d281a;
+}
+.dayhero:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #36375f 20%, #36375fbb 38%, #36375f07 75%),
+    linear-gradient(0deg, #181c499c, transparent 60%),
+    url(alpine.jpg) right 18% / max(80%, 720px) auto no-repeat;
+  box-shadow: inset 0 0 0 1px #ffffff20;
+  border-radius: inherit;
+}
+.dayhero h1 {
+  font-size: 40px;
+  letter-spacing: -1.6px;
+  margin: 6px 0 12px;
+}
+.dayline,
+.heroactions,
+.agenda,
+.grouphead,
+.cmdEntry,
+.templates,
+.workbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.dayline {
+  font-size: 14px;
+  font-weight: 510;
+  color: #ebedff;
+}
+.heroactions {
+  align-self: end;
+}
+.daygrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: clamp(20px, 2.3vw, 36px);
+}
+.daygrid > div {
+  min-width: 0;
+}
+.grouphead {
+  margin: 27px 2px 13px;
+  font-size: 18px;
+  font-weight: 630;
+  letter-spacing: -0.42px;
+}
+.grouphead span {
+  color: var(--sub);
+  font-size: 12px;
+  background: #ffffff0d;
+  border-radius: 12px;
+  padding: 3px 7px;
+  font-weight: 520;
+}
+.sheet {
+  overflow: hidden;
+  backdrop-filter: blur(18px);
+}
+.agenda {
+  margin: 0 14px;
+  min-height: 67px;
+  gap: 5px;
+}
+.agenda + .agenda {
+  border-top: 1px solid var(--line);
+}
+.agendaTitle {
+  text-align: left;
+  gap: 13px;
+  padding: 12px 4px;
+  flex: 1;
+  min-width: 0;
+  border-radius: 12px;
+}
+.agendaTitle:hover {
+  background: transparent;
+  color: var(--accent);
+}
+.agendaTitle .state {
+  flex: none;
+}
+.agendaText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.agendaText strong {
+  letter-spacing: -0.12px;
+  font-size: 14px;
+  font-weight: 570;
+}
+.agendaText span,
+.agenda .when,
+.subtle,
+.blank {
+  font-size: 12px;
+  color: var(--sub);
+}
+.agenda .when {
+  max-width: 30%;
+  margin-right: 8px;
+}
+.agenda .hot {
+  color: #ffa3af;
+}
+.agenda .square {
+  border-radius: 50%;
+}
+.agenda .square:last-child {
+  color: #c6cfff;
+  background: #cfdaff10;
+  box-shadow: var(--edge);
+}
+.agenda .square:last-child:hover {
+  background: #c9d6ff36;
+}
+.blank {
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 22px;
+}
+.subtle {
+  margin-top: 5px;
+}
+.updates .grouphead {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.updateControls {
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.updateControls label {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.updateControls svg {
+  position: absolute;
+  right: 7px;
+  pointer-events: none;
+}
+.updateControls select {
+  appearance: none;
+  field-sizing: content;
+  cursor: pointer;
+  background: #ffffff0d;
+  box-shadow: var(--edge);
+  border-radius: 20px;
+  padding: 6px 23px 6px 10px;
+  max-width: 128px;
+  text-overflow: ellipsis;
+}
+.updateControls select:hover {
+  background: #ffffff1a;
+}
+.updateGroup {
+  padding: 9px;
+}
+.updateGroup + .updateGroup {
+  border-top: 1px solid var(--line);
+}
+.updateBoard,
+.updateRow {
+  padding: 8px 9px;
+  font-size: 13px;
+  text-align: left;
+}
+.updateBoard {
+  max-width: 100%;
+  font-weight: 630;
+  color: var(--accent);
+}
+.updateBoard .mark {
+  height: 19px;
+  width: 19px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.updateRow {
+  width: 100%;
+  gap: 10px;
+}
+.updateRow time {
+  margin-left: auto;
+  color: var(--sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+dialog {
+  background: linear-gradient(135deg, #33354be8, #1b2031ed 65%);
+  backdrop-filter: blur(45px) saturate(145%);
+  border-radius: 23px;
+  border: 1px solid #e8ebff28;
+  box-shadow:
+    var(--edge),
+    0 30px 90px #0305168c;
+}
+dialog::backdrop {
+  background: #04061b66;
+  backdrop-filter: blur(7px);
+}
+.body input:not([type="radio"]),
+.body textarea,
+.body select {
+  border-radius: 11px;
+  background: #0b0e1c66;
+  color: white;
+}
+.plan {
+  display: grid;
+  gap: 14px;
+  padding-top: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.personal {
+  padding: 12px;
+  background: #a6b0f80d;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+}
+.personal summary {
+  font-weight: 550;
+  color: var(--accent);
+}
+.workbar,
+.templates,
+.plan .flex,
+.draft {
+  font-size: 13px;
+  color: var(--sub);
+}
+.workbar .square {
+  margin-left: auto;
+}
+.templates button {
+  text-transform: capitalize;
+}
+#steps button {
+  text-align: left;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#steps .checked {
+  color: #8edfc9;
+  text-decoration: line-through;
+}
+dialog:has(.commands) {
+  width: min(620px, 85vw);
+  margin: 14vh auto auto;
+}
+.commands .dialoghead {
+  display: none;
+}
+.commands .body {
+  padding: 16px;
+  gap: 12px;
+}
+.cmdEntry {
+  padding-left: 12px;
+}
+.body #query {
+  margin: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font-size: 18px;
+}
+#results {
+  overflow: auto;
+  max-height: 49vh;
+}
+#results button {
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+  border-radius: 11px;
+  padding: 12px;
+}
+#results small {
+  margin-left: auto;
+  color: var(--sub);
+  max-width: 35%;
+  flex-shrink: 0;
+}
+.commands p {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+.bulk {
+  position: sticky;
+  top: 0;
+  padding: 7px 12px;
+  backdrop-filter: blur(30px);
+  font-size: 13px;
+}
+.compactList .row {
+  padding: 11px;
+}
+@media (max-height: 705px) {
+  .brand {
+    display: none;
+  }
+  .workspaceNav {
+    margin-bottom: 6px;
+  }
+  .workspaceNav button,
+  .project,
+  .foot button,
+  .addproject {
+    padding: 6px 10px;
+  }
+  .dayhero {
+    min-height: 130px;
+    padding: 19px;
+  }
+}
+@media (max-width: 1130px) {
+  .daygrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .search {
+    width: 150px;
+  }
+  button.search {
+    font-size: 0;
+    gap: 0;
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .dayhero {
+    padding: 21px;
+  }
+  .heroactions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .remoteopen {
+    display: none;
+  }
+  .tools {
+    gap: 0;
+  }
+  .tab {
+    padding: 9px;
+  }
+  .integrations {
+    flex-direction: column;
+    align-items: end;
+    gap: 6px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #root,
+  .mini #root {
+    background: #131625;
+  }
+  dialog,
+  .sheet,
+  .card,
+  .bulk {
+    background: #24283a;
+  }
+  .glassButton {
+    background: #262a40;
+  }
+}
+
+@media (max-height: 705px) {
+  .appIdentity .logo {
+    display: flex;
+  }
+}
+.freeFocus .body > h2 {
+  font-size: 26px;
+}
+.freeFocus .markdown {
+  max-height: 28vh;
+  overflow: auto;
+}
+.freeFocus .body > button {
+  text-align: left;
+}
+.freeFocus .body > button.checked {
+  color: var(--dim);
+  text-decoration: line-through;
+}
+dialog:has(.freeFocus) {
+  width: min(660px, 88vw);
+}
+@media (max-width: 950px) {
+  .integrations .light,
+  .crumb .demo,
+  .filter svg {
+    display: none;
+  }
+  .tools .tab {
+    font-size: 12px;
+    padding: 8px;
+  }
+  .filter select {
+    max-width: 90px;
+  }
+}
+body:has(dialog[open]) #root {
+  filter: blur(5px);
+}
+dialog {
+  background: linear-gradient(140deg, #34364cf5, #1c2033f5 65%);
+}
+@media (max-width: 1130px) {
+  .heroactions {
+    gap: 4px;
+  }
+  .glassButton {
+    padding: 7px 12px;
+  }
+  .dayhero {
+    padding: 15px 20px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  dialog {
+    background: #24283a;
+  }
+}

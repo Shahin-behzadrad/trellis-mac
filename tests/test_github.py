@@ -1,4 +1,8 @@
-import os, runpy, tempfile, unittest, copy, json
+import os
+import runpy
+import tempfile
+import unittest
+import copy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -84,6 +88,85 @@ class Integration(unittest.TestCase):
         p = self.read()
         self.assertFalse(p["github"]["error"], p["github"]["error"])
         return p["tasks"][0]
+
+    def test_update_dates_refresh_without_creating_edits(self):
+        created = "2024-01-03T11:00:00Z"
+        modified = "2025-03-01T10:00:00Z"
+        board_edit = "2025-03-02T18:00:00Z"
+        item = {
+            "id": "item",
+            "isArchived": False,
+            "updatedAt": board_edit,
+            "status": {"optionId": "t"},
+            "area": {"name": "Docs"},
+            "content": {
+                "__typename": "Issue",
+                "id": "i",
+                "title": "First",
+                "body": "Old",
+                "number": 2,
+                "assignees": {"nodes": [{"login": "alice"}]},
+                "createdAt": created,
+                "updatedAt": modified,
+            },
+        }
+        before = self.read()["tasks"][0]
+        self.r["item"] = self.gh.decode(item, self.g["options"])
+        after = self.sync()
+        self.assertEqual(after["remote"]["createdAt"], created)
+        self.assertEqual(after["remote"]["updatedAt"], modified)
+        self.assertEqual(after["remote"]["itemUpdatedAt"], board_edit)
+        self.assertEqual(before["version"], after["version"])
+        self.assertEqual(before["history"], after["history"])
+        self.assertFalse(self.read().get("activity"))
+        self.assertEqual(self.calls, [])
+
+    def test_pr_controls_are_opt_in_and_respect_remote_moves(self):
+        item = self.r["item"]
+        item["meta"].update(
+            kind="PullRequest",
+            issueState="OPEN",
+            pull={"review": "REVIEW_REQUIRED", "checks": "SUCCESS", "deployments": []},
+        )
+        before = self.sync()
+        item["meta"]["pull"].update(review="CHANGES_REQUESTED", checks="FAILURE")
+        self.assertEqual(self.sync()["status"], "todo")
+        self.assertTrue(
+            any("checks failed" in e["message"] for e in self.read()["activity"])
+        )
+        self.save(id=before["id"], handoff="local", privateNote="private", pinned=True)
+        self.sync()
+        self.assertEqual(self.calls, [])
+        with self.m["locked"]() as db:
+            self.m["get"](db["projects"], self.pid)["rules"] = "both"
+        item["meta"]["pull"]["review"] = "APPROVED"
+        self.sync()
+        item["meta"]["pull"]["review"] = "CHANGES_REQUESTED"
+        self.assertEqual(self.sync()["status"], "progress")
+        item["status"] = "progress"
+        self.sync()
+        item["status"] = "waiting"
+        item["meta"]["pull"]["deployments"] = [
+            dict(at=self.m["now"](), environment="production", state="SUCCESS")
+        ]
+        self.assertEqual(self.sync()["status"], "waiting")
+        self.assertEqual(self.calls, [])
+
+    def test_successful_deploy_rule(self):
+        item = self.r["item"]
+        item["meta"].update(
+            kind="PullRequest",
+            issueState="MERGED",
+            pull={"checks": "SUCCESS", "deployments": []},
+        )
+        self.sync()
+        with self.m["locked"]() as db:
+            self.m["get"](db["projects"], self.pid)["rules"] = "deploy"
+        item["meta"]["pull"]["deployments"] = [
+            dict(at=self.m["now"](), environment="production", state="SUCCESS")
+        ]
+        self.assertEqual(self.sync()["status"], "done")
+        self.assertTrue(self.gh.pending(self.read()))
 
     def test_pull_and_disjoint_push(self):
         t = self.sync()

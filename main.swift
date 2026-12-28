@@ -15,6 +15,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var board: NSWindow!, main: WKWebView!, mini: WKWebView!, item: NSStatusItem!
   var last: Date?, settingsStamp: Date?, timer: Timer?, down: NSEvent?
   let attachments = Attachments()
+  lazy var quickKey = QuickKey()
+  let reminders = Reminders()
+  var workspaceView: WorkspaceView!
+  var shortcut = defaults.string(forKey:"captureKey") ?? "shift"
   let alerts = BoardNotifications()
   func checkAlerts() {
     guard connected, main != nil else { return }
@@ -138,11 +142,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
 
   var nextSync = Date.distantPast
   let popover = NSPopover()
+  var serviceText: String?
   var queuedURL: [String: Any]?
   var ready = false
   func applicationDidFinishLaunching(_ note: Notification) {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     buildMenus()
+    NSApp.servicesProvider = self
     let screen = NSScreen.main!.visibleFrame
     let w = min(1580, screen.width - 36)
     let h = min(938, screen.height - 52)
@@ -152,6 +158,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       backing: .buffered, defer: false)
     board.titlebarAppearsTransparent = true
     board.titleVisibility = .hidden
+    // Let AppKit inset the window controls within the floating sidebar.
+    board.toolbarStyle = .unified
+    board.toolbar = NSToolbar()
+    board.titlebarSeparatorStyle = .none
     board.title = "Trellis"
     board.minSize = NSSize(width: 850, height: 565)
     board.backgroundColor = NSColor(calibratedWhite: 0.075, alpha: 1)
@@ -159,7 +169,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     board.setFrameAutosaveName("Trellis Main")
     board.isReleasedWhenClosed = false
     main = web(false)
-    board.contentView = main
+    board.isOpaque = false
+    board.backgroundColor = .clear
+    workspaceView = WorkspaceView(web: main, frame: board.contentView!.bounds)
+    board.contentView = workspaceView
+    quickKey.activate = { [weak self] in self?.captureTask() }
+    #if !TEST
+    if !quickKey.register(shortcut) { shortcut = "off" }
+    #endif
     mini = web(true)
     let vc = NSViewController()
     mini.frame = NSRect(x: 0, y: 0, width: 368, height: 470)
@@ -175,6 +192,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       return e
     }
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+      if let self, self.shortcut != "off", e.keyCode == 49,
+         e.modifierFlags.intersection([.command, .option, .shift, .control]) ==
+           (self.shortcut == "control" ? [.control, .option] : [.option, .shift]) {
+        if !e.isARepeat { self.captureTask() }
+        return nil
+      }
       if let self, self.attachments.active, e.window === self.board,
         e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
         e.charactersIgnoringModifiers?.lowercased() == "v", self.attachments.paste()
@@ -216,7 +239,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     config.userContentController.add(self, name: "native")
     config.userContentController.addUserScript(
       WKUserScript(
-        source: "window.widget=\(widget);", injectionTime: .atDocumentStart,
+        source: "window.widget=\(widget);window.nativeHost=true;window.captureKey='\(shortcut == "control" ? "control" : shortcut == "off" ? "off" : "shift")';", injectionTime: .atDocumentStart,
         forMainFrameOnly: true))
     let view = FileWebView(frame: .zero, configuration: config)
     view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
@@ -288,28 +311,32 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       }
     }
   }
-  func openClaude(_ project: String, in view: WKWebView) {
+  func openClaude(_ project: String, in view: WKWebView, command: [String]? = nil, iterm: Bool = false) {
     let workspace = NSWorkspace.shared
-    guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+    guard let terminal = workspace.urlForApplication(withBundleIdentifier: iterm ? "com.googlecode.iterm2" : "com.apple.Terminal")
     else {
       call(view, "toast('Terminal could not be found.')")
       return
     }
     let fm = FileManager.default
     let temp = fm.temporaryDirectory.appendingPathComponent("trellis-claude-\(UUID())")
-    let launcher = temp.appendingPathComponent("Open Claude Code.command")
+    let launcher = temp.appendingPathComponent("Trellis.command")
     func quoted(_ value: String) -> String {
       "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
     let store = ProcessInfo.processInfo.environment["TRELLIS_DATA"].map { _ in
       "export TRELLIS_DATA=" + quoted(URL(fileURLWithPath: path).path)
     } ?? ""
+    let args = command ?? ["claude", "--project", project]
+    let action = args.first == "cd"
+      ? "cd " + quoted(args[1]) + " && exec /bin/zsh -l"
+      : "exec " + ([base.appendingPathComponent("trellis").path] + args).map(quoted).joined(separator:" ")
     let script = """
       #!/bin/sh
       /bin/rm -f \(quoted(launcher.path))
       /bin/rmdir \(quoted(temp.path))
       \(store)
-      exec \(quoted(base.appendingPathComponent("trellis").path)) claude --project \(quoted(project))
+      \(action)
 
       """
     do {
@@ -320,12 +347,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       workspace.open([launcher], withApplicationAt: terminal, configuration: .init()) { _, error in
         if error != nil {
           try? fm.removeItem(at: temp)
-          DispatchQueue.main.async { self.call(view, "toast('Could not open Claude Code in Terminal.')") }
+          DispatchQueue.main.async { self.call(view, "toast('Could not open the selected terminal.')") }
         }
       }
     } catch {
       try? fm.removeItem(at: temp)
-      call(view, "toast('Could not prepare the Claude Code launcher.')")
+      call(view, "toast('Could not prepare the launcher.')")
     }
   }
   func run(_ msg: [String: Any], _ sender: WKWebView?, only target: WKWebView? = nil) {
@@ -353,11 +380,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       } catch { payload = ["error": error.localizedDescription] }
       let answer = payload
       DispatchQueue.main.async {
+        if op == "inspect" {
+          self.call(self.main, "repoSummary(data)", ["data":answer])
+          return
+        }
         if network {
           self.syncing = false
           self.nextSync = Date().addingTimeInterval(60)
         }
         if let projects = answer["projects"] as? [[String: Any]] {
+          #if !TEST
+          if ProcessInfo.processInfo.environment["TRELLIS_DATA"] == nil {
+            self.reminders.update(projects, alerts: self.alerts)
+          }
+          #endif
           let boards = projects.filter { $0["hidden"] as? Bool != true }.compactMap {
             $0["github"] as? [String: Any]
           }.filter { $0["paused"] as? Bool != true }
@@ -377,6 +413,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             self.nextSync = Date.distantPast
           }
         }
+        if op == "work", let launch = answer["launch"] as? [String:String] {
+          self.launchWorkspace(launch)
+        }
+        if self.ready, let text=self.serviceText,answer["projects"] != nil {
+          self.serviceText=nil
+          self.call(self.main,"captureSelection(text)",["text":text])
+        }
         for v in target.map({ [$0] }) ?? [self.main!, self.mini!]
         where sender == nil || v === sender || answer["error"] == nil {
           self.call(
@@ -395,7 +438,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     switch op {
     case "checkForUpdates": if v === main { requestUpdateCheck() }
     case "installUpdate": if v === main { installUpdate() }
-    case "save":
+    case "sidebar": workspaceView.sidebar.isHidden = a["collapsed"] as? Bool ?? false
+    case "shortcut":
+      if let value = a["value"] as? String, ["shift","control","off"].contains(value) {
+        shortcut = quickKey.register(value) ? value : "off"
+        defaults.set(shortcut, forKey:"captureKey")
+        call(main, "shortcutChanged(key)", ["key":shortcut])
+      }
+    case "inspect", "work", "batch", "order": if v === main { run(a,v) }
+    case "save", "capture":
       if let request = attachments.resolve(a) {
         run(request, v)
       } else {
@@ -526,6 +577,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       withTitle: "Quit Trellis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     let f = submenu("File")
     commands(f)
+    f.addItem(withTitle:"Quick Capture…",action:#selector(captureTask),keyEquivalent:"N").target = self
     f.addItem(
       withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     let edit = submenu("Edit")

@@ -8,6 +8,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_sync as gh
+import workflow as flow
 from activity import Attribution, Change
 
 os.umask(0o077)
@@ -99,20 +100,33 @@ def match(db, cwd):
     if not cwd or not os.path.isabs(cwd):
         return
     path = Path(cwd).resolve()
-    for p in sorted(db["projects"], key=lambda p: -len(p["path"])):
-        if p["path"] and (path == Path(p["path"]) or Path(p["path"]) in path.parents):
+    folders = [(p["path"], p) for p in db["projects"] if p["path"]]
+    folders += [
+        (t["worktree"], p)
+        for p in db["projects"]
+        if p["path"]
+        for t in p["tasks"]
+        if t.get("worktree") and t.get("sourceFolder") == p["path"]
+    ]
+    for folder, p in sorted(folders, key=lambda pair: -len(pair[0])):
+        if path == Path(folder) or Path(folder) in path.parents:
             return p if not p.get("hidden") else None
 
 
 def project_picture(picture):
-    ensure(isinstance(picture, str) and len(picture) <= 64 * 1024, "Invalid project picture")
+    ensure(
+        isinstance(picture, str) and len(picture) <= 64 * 1024,
+        "Invalid project picture",
+    )
     try:
         data = base64.b64decode(picture, validate=True)
     except ValueError:
         raise ValueError("Invalid project picture") from None
     # ImageIO produces a square 96px PNG. Accept just that format in the store.
     ensure(
-        data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00`\x00\x00\x00`"),
+        data.startswith(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00`\x00\x00\x00`"
+        ),
         "Invalid project picture",
     )
     return picture
@@ -148,6 +162,26 @@ def project(db, a):
         color=int(a.get("color", 0)) % 6,
         hidden=bool(a.get("hidden")),
     )
+    flow.preferences(p, a)
+    if "rules" in a:
+        ensure(a["rules"] in ("off", "review", "deploy", "both"), "Invalid rules")
+        if p.get("rules") != a["rules"]:
+            p["rulesSince"] = dt.datetime.now(dt.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+        p["rules"] = a["rules"]
+    if "customCLI" in a:
+        path = a["customCLI"].strip()
+        ensure(
+            not path
+            or (
+                os.path.isabs(path)
+                and os.path.isfile(path)
+                and os.access(path, os.X_OK)
+            ),
+            "Choose an executable using its full path",
+        )
+        p["customCLI"] = path
     if "claudeProfile" in a:
         if profile:
             p["claudeProfile"] = profile
@@ -276,6 +310,7 @@ def save(p, a, actor):
         ensure(t["person"], "Who are you waiting for?")
     t["archived"] = bool(a.get("archived", t["archived"]))
     t["updated"] = now()
+    flow.plan(p, t, a, old, t["updated"])
     t["version"] += 1
     change = (
         "Created"
@@ -307,7 +342,71 @@ def save(p, a, actor):
         if old:
             p["tasks"].remove(old)
         p["tasks"].insert(0, t)
+    if (
+        old
+        and old["status"] != "done"
+        and t["status"] == "done"
+        and t.get("repeat")
+        and not t.get("repeated")
+    ):
+        import re
+
+        fields = {
+            k: t[k]
+            for k in (
+                "title",
+                "notes",
+                "tag",
+                "priority",
+                "cover",
+                "repeat",
+                "checklist",
+                "person",
+            )
+            if k in t
+        }
+        fields["checklist"] = re.sub(
+            r"(?im)^- \[x\]", "- [ ]", fields.get("checklist", "")
+        )
+        fields["date"] = flow.next_date(t)
+        t["repeated"] = save(p, fields, "Repeat")["id"]
     return t
+
+
+def session(p, a, actor):
+    old = get(p["tasks"], a["id"])
+    ensure(not old["archived"] and not p.get("hidden"), "Restore the task first.")
+    data = {"id": old["id"], "version": a.get("version", old["version"])}
+    op = a["op"]
+    if op in ("start", "resume"):
+        if not p.get("github") or "progress" in p["github"]["options"]:
+            data.update(
+                status="progress",
+                person="" if old["status"] == "waiting" else old["person"],
+            )
+    if op == "finish":
+        data["status"] = "done"
+    if a.get("note"):
+        data["handoff"] = a["note"]
+    t = save(p, data, actor)
+    launch = None
+    if op in ("start", "resume"):
+        launch = flow.prepare(p, t, a, ROOT, now())
+    else:
+        state = flow.inspect(flow.workspace(p, t))
+        if state and state["branch"] == t.get("branch", state["branch"]):
+            t.update(state)
+            if t.get("checkpoints") and t["checkpoints"][0]["at"] == t["updated"]:
+                t["checkpoints"][0]["commit"] = state["commit"]
+        if op == "finish":
+            t.pop("started", None)
+    t["history"][0]["action"] = {
+        "finish": "Finished",
+        "checkpoint": "Checkpoint",
+        "start": "Started",
+        "resume": "Resumed",
+    }[op]
+    return t, launch
 
 
 def hookcommand(profile=""):
@@ -330,7 +429,9 @@ def set_hook(settings, enabled, profile=""):
     before = settings.read_bytes() if settings.exists() else b"{}"
     d = json.loads(before)
     groups = d.setdefault("hooks", {}).setdefault("SessionStart", [])
-    entry = {"hooks": [{"type": "command", "command": hookcommand(profile), "timeout": 5}]}
+    entry = {
+        "hooks": [{"type": "command", "command": hookcommand(profile), "timeout": 5}]
+    }
     if enabled and not configured(settings, profile):
         groups.append(entry)
     elif not enabled and entry in groups:
@@ -378,18 +479,29 @@ def claude_can_receive(p, profile):
     return folder is None or profiles not in folder.parents
 
 
-def launch_claude(project_id, args):
+def launch_claude(project_id, args, workdir=None):
     env = os.environ.copy()
     search_path = os.pathsep.join(
-        [env.get("PATH", os.defpath), str(HOME / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+        [
+            env.get("PATH", os.defpath),
+            str(HOME / ".local/bin"),
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ]
     )
     executable = shutil.which("claude", path=search_path)
     ensure(executable, "Install Claude Code and make sure claude is on your PATH.")
     executable = str(Path(executable).absolute())
     with locked() as db:
         p = get(db["projects"], project_id) if project_id else match(db, os.getcwd())
-        ensure(p and p["path"] and not p.get("hidden"), "Choose an active project with a linked folder.")
-        ensure(Path(p["path"]).is_dir(), "The project folder is missing. Relink it in Project settings.")
+        ensure(
+            p and p["path"] and not p.get("hidden"),
+            "Choose an active project with a linked folder.",
+        )
+        ensure(
+            Path(p["path"]).is_dir(),
+            "The project folder is missing. Relink it in Project settings.",
+        )
         if profile_id := p.get("claudeProfile"):
             profile = get(db.get("claudeProfiles", []), profile_id)
             folder = claude_profiles_dir() / profile["id"]
@@ -417,7 +529,7 @@ def launch_claude(project_id, args):
         if "TRELLIS_DATA" in env:
             env["TRELLIS_DATA"] = str(ROOT.resolve())
     if project_id:
-        os.chdir(p["path"])
+        os.chdir(workdir or p["path"])
     env["PATH"] = search_path
     os.execve(executable, [executable, *args], env)
 
@@ -541,6 +653,9 @@ def merge_row(t, r, old, conflicts=None):
         t["person"] = ", ".join(r["meta"]["assignees"])[:100]
     if moved:
         t["reason"] = ""
+        if r["status"] == "done":
+            for key in ("remind", "snooze", "pinned", "started"):
+                t.pop(key, None)
     if r["status"] in ("blocked", "waiting"):
         if not t["reason"] or t["reason"] == t["notes"].split("\n")[0][:550]:
             t["reason"] = r["notes"].split("\n")[0][:550] or "See GitHub item"
@@ -567,7 +682,7 @@ def merge_row(t, r, old, conflicts=None):
 def link(a):
     p = get(load()["projects"], a["project"])
     ensure(
-        not p.get("github") and not p.get("demo"),
+        not p.get("github") and not p.get("demo") and not p.get("inbox"),
         "Choose an unlinked project, not the demo.",
     )
     info = gh.resolve(a["url"])
@@ -669,6 +784,51 @@ def deliver_background(entries):
         print("Notification delivery failed:", error, file=sys.stderr)
 
 
+def apply_rules(p, task, previous):
+    rules = p.get("rules", "off")
+    remote = task["remote"]
+    details = remote.get("pull")
+    if not details or task["archived"] or task["status"] in ("done", "blocked"):
+        return
+    old = (previous or {}).get("pull") or {}
+    target = None
+    if rules in ("review", "both") and remote.get("issueState") == "OPEN":
+        if (
+            details.get("review") == "CHANGES_REQUESTED"
+            and old
+            and old.get("review") != "CHANGES_REQUESTED"
+        ):
+            target = "progress"
+        elif (
+            not previous
+            and task["status"] in ("todo", "progress")
+            and details.get("review") not in ("CHANGES_REQUESTED", "APPROVED")
+        ):
+            target = "waiting"
+    if rules in ("deploy", "both") and previous and old:
+        deployments = details.get("deployments", [])
+        for deployment in deployments:
+            env = deployment["environment"].lower()
+            if env not in ("staging", "production"):
+                continue
+            if (
+                deployment["state"] == "SUCCESS"
+                and deployment not in old.get("deployments", [])
+                and deployment["at"] > p.get("rulesSince", "")
+            ):
+                target = "done" if env == "production" else "staging"
+            break
+    if target and target != task["status"] and target in p["github"]["options"]:
+        edit = dict(id=task["id"], status=target)
+        if target == "waiting":
+            edit.update(
+                person=", ".join(filter(None, details.get("reviewers", [])))[:100]
+                or "Reviewer",
+                reason="Pull request review",
+            )
+        save(p, edit, "GitHub rule")
+
+
 def sync_board(ident):
     p = get(load()["projects"], ident)
     config = p["github"]
@@ -733,7 +893,7 @@ def sync_board(ident):
                     attribution.attribute(entry)
             record(None, [Change(text) for text in gh.board_changes(config, g)])
             dest["github"].update(g, error="")
-            for t in dest["tasks"]:
+            for t in list(dest["tasks"]):
                 if t["id"] not in matches:
                     continue
                 r, old, conflict = matches[t["id"]]
@@ -744,10 +904,25 @@ def sync_board(ident):
                         t["archived"] = True
                         t["version"] += 1
                     continue
+                eligible = (
+                    (
+                        not conflict
+                        and old["version"] == t["version"]
+                        and not t["archived"]
+                        and old["remote"]["base"]["status"]
+                        == r["status"]
+                        == t["status"]
+                    )
+                    if old.get("remote")
+                    else False
+                )
                 merge_row(t, r, old, conflict)
                 record(t, changes.get(t["id"]))
+                if eligible:
+                    apply_rules(dest, t, old.get("remote"))
             for r in rows.values():
                 task = import_row(dest, r)
+                apply_rules(dest, task, None)
                 record(
                     task, [Change("Added to board", login=r["meta"].get("addedBy", ""))]
                 )
@@ -778,7 +953,25 @@ def ui(a):
     first_run()
     op = a["op"]
     target = None
+    launch = None
     entries = []
+    if op == "inspect":
+        p = get(load()["projects"], a["project"])
+        task = get(p["tasks"], a["id"])
+        ensure(not p["hidden"], "Project archived")
+        folder = flow.workspace(p, task)
+        current = flow.inspect(p["path"])
+        print(
+            json.dumps(
+                dict(
+                    id=task["id"],
+                    project=p["id"],
+                    current=current,
+                    saved=current if folder == p["path"] else flow.inspect(folder),
+                )
+            )
+        )
+        return
     if op == "link":
         target = link(a)
     elif op in ("pause", "resolve"):
@@ -796,7 +989,9 @@ def ui(a):
         enabled = bool(a["enabled"])
         if enabled:
             ensure(
-                (HOME / "Applications/Trellis.app/Contents/Resources/trellis").is_file(),
+                (
+                    HOME / "Applications/Trellis.app/Contents/Resources/trellis"
+                ).is_file(),
                 "Install Trellis in ~/Applications first.",
             )
         with locked():
@@ -812,12 +1007,52 @@ def ui(a):
                 project(db, a)
             elif op == "claudeProfile":
                 add_claude_profile(db, a["name"])
+            elif op == "capture":
+                p = next(
+                    (
+                        x
+                        for x in db["projects"]
+                        if x.get("inbox") and not x.get("hidden")
+                    ),
+                    None,
+                )
+                if not p:
+                    p = project(db, {"name": "Inbox", "color": 1})
+                    p["inbox"] = True
+                ensure(not p.get("github"), "Choose a local inbox.")
+                save(p, a["task"], "Capture")
+            elif op == "work":
+                p = get(db["projects"], a["project"])
+                t, launch = session(
+                    p,
+                    {**a, "op": "resume" if a.get("mode") == "resume" else "start"},
+                    "App",
+                )
+            elif op == "batch":
+                p = get(db["projects"], a["project"])
+                for edit in a["tasks"]:
+                    ensure(
+                        edit.get("id") and "version" in edit, "Select existing tasks."
+                    )
+                    save(p, edit, "App")
+            elif op == "order":
+                p = get(db["projects"], a["project"])
+                ensure(a["rev"] == db["rev"], "Board changed. Try again.")
+                card = get(p["tasks"], a["id"])
+                before = get(p["tasks"], a["before"]) if a.get("before") else None
+                if before != card:
+                    p["tasks"].remove(card)
+                    p["tasks"].insert(
+                        p["tasks"].index(before) if before else len(p["tasks"]), card
+                    )
             elif op == "save":
                 p = get(db["projects"], a["project"])
                 save(p, a["task"], "App")
             else:
                 raise ValueError("Invalid action")
     db = load()
+    if launch:
+        db["launch"] = launch
     if target:
         db["selected"] = target
     for p in db["projects"]:
@@ -862,7 +1097,26 @@ def main():
     parser = argparse.ArgumentParser(description="Trellis • current project only")
     commands = parser.add_subparsers(dest="op", required=True)
     commands.add_parser("sync")
-    claude = commands.add_parser("claude", help="Start Claude Code with the project's account")
+    for action in ("start", "resume", "checkpoint", "finish"):
+        sub = commands.add_parser(action)
+        sub.add_argument("id")
+        sub.add_argument("--version", type=int)
+        sub.add_argument("--note", required=action == "checkpoint")
+        if action in ("start", "resume"):
+            sub.add_argument(
+                "--mode",
+                choices=("current", "new", "switch", "tree", "resume"),
+                default="resume" if action == "resume" else "current",
+            )
+            sub.add_argument("--branch")
+    assist = commands.add_parser("assist")
+    assist.add_argument("project")
+    assist.add_argument("id")
+    assist.add_argument("name", choices=("claude", "codex", "gemini", "custom"))
+    commands.add_parser("mcp")
+    claude = commands.add_parser(
+        "claude", help="Start Claude Code with the project's account"
+    )
     claude.add_argument("--project", metavar="ID")
     claude.add_argument("args", nargs=argparse.REMAINDER)
     ls = commands.add_parser("list")
@@ -898,6 +1152,28 @@ def main():
         ensure(p, "No Trellis project linked to this folder")
         return p
 
+    if a["op"] == "mcp":
+        flow.serve(current(load())["id"], get, locked, session)
+        return
+    if a["op"] == "assist":
+        p = get(load()["projects"], a["project"])
+        t = get(p["tasks"], a["id"])
+        ensure(
+            not p.get("hidden")
+            and not t["archived"]
+            and p["path"]
+            and t.get("sourceFolder") == p["path"],
+            "Project changed. Start again.",
+        )
+        folder = flow.workspace(p, t)
+        prompt = flow.brief(p, t)
+        if a["name"] == "claude":
+            launch_claude(p["id"], [prompt], folder)
+        else:
+            tool = flow.executable(a["name"], p)
+            os.chdir(folder)
+            os.execv(tool, [tool, *(["-i"] if a["name"] == "gemini" else []), prompt])
+        return
     if a["op"] == "claude":
         args = a["args"]
         launch_claude(a.get("project"), args[1:] if args[:1] == ["--"] else args)
@@ -907,6 +1183,11 @@ def main():
         ensure(p.get("github"), "No GitHub project linked")
         deliver_background(sync_all(p["id"]))
         out = current(load())["github"]
+    elif a["op"] in ("start", "resume", "checkpoint", "finish"):
+        with locked() as db:
+            p = current(db)
+            t, _ = session(p, {**a, "assistant": "", "editor": ""}, "CLI")
+            out = describe(p, t)
     elif a["op"] in ("list", "show"):
         p = current(load())
         if a["op"] == "show":
@@ -916,7 +1197,17 @@ def main():
                 {
                     k: v
                     for k, v in t.items()
-                    if k not in ["history", "notes", "cover", "remote", "conflict"]
+                    if k
+                    not in [
+                        "history",
+                        "notes",
+                        "cover",
+                        "remote",
+                        "conflict",
+                        "checkpoints",
+                        "handoff",
+                        "privateNote",
+                    ]
                 }
                 for t in p["tasks"]
                 if (not t["archived"] or a["all"])

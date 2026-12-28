@@ -12,9 +12,9 @@ for n in 16 32 128 256 512; do
 done
 iconutil -c icns "$temp/AppIcon.iconset" -o "$target/Contents/Resources/AppIcon.icns"
 cp -R ui/. "$target/Contents/Resources/ui/"
-cp activity.py github_sync.py example.json trellis "$target/Contents/Resources/"
+cp workflow.py activity.py github_sync.py example.json trellis "$target/Contents/Resources/"
 chmod +x "$target/Contents/Resources/trellis"
 cp Info.plist "$target/Contents/"
-xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 ${FLAGS:--O} main.swift Attachments.swift Notifications.swift Updater.swift -o "$target/Contents/MacOS/Trellis"
+xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 ${FLAGS:--O} main.swift Workspace.swift Attachments.swift Notifications.swift Updater.swift -o "$target/Contents/MacOS/Trellis"
 Widget/build-widget.sh "$target" "$temp"
 codesign --force --sign - "$target"
