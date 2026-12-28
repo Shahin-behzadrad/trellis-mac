@@ -170,6 +170,9 @@ def project(db, a):
                 "%Y-%m-%dT%H:%M:%SZ"
             )
         p["rules"] = a["rules"]
+    if "shareReasons" in a:
+        ensure(a["shareReasons"] in ("off", "on"), "Invalid sharing choice")
+        p["shareReasons"] = a["shareReasons"]
     if "customCLI" in a:
         path = a["customCLI"].strip()
         ensure(
@@ -254,6 +257,11 @@ def describe(p, t):
     }
 
 
+def explains_status(*statuses):
+    """Waiting and blocked need a reason of their own. It ends with that status."""
+    return any(s in ("waiting", "blocked") for s in statuses)
+
+
 def save(p, a, actor):
     old = get(p["tasks"], a["id"]) if a.get("id") else None
     if old and "version" in a:
@@ -298,7 +306,7 @@ def save(p, a, actor):
     if t["date"]:
         dt.date.fromisoformat(t["date"])
     if old and old["status"] != t["status"]:
-        if "reason" not in a:
+        if "reason" not in a and explains_status(old["status"], t["status"]):
             t["reason"] = ""
         if "person" not in a:
             t["person"] = ""
@@ -549,6 +557,11 @@ Entries (id, status, target date, title, person, reason, attachment count, GitHu
             + cli
             + " sync to refresh. Available statuses: "
             + ", ".join(p["github"]["options"])
+            + (
+                ". Reasons are shared on GitHub drafts. Never put private details in them."
+                if p.get("shareReasons") == "on"
+                else ". Reasons, dates and priority stay on this Mac. Put anything teammates need in --notes."
+            )
         )
     rows.sort(key=lambda t: (t["status"] == "done", not t["date"], t["date"]))
     for t in rows:
@@ -652,7 +665,8 @@ def merge_row(t, r, old, conflicts=None):
     if moved or (r["status"] != "waiting" and t.get("owners") != r["owners"]):
         t["person"] = ", ".join(r["meta"]["assignees"])[:100]
     if moved:
-        t["reason"] = ""
+        if explains_status(t["status"], r["status"]):
+            t["reason"] = ""
         if r["status"] == "done":
             for key in ("remind", "snooze", "pinned", "started"):
                 t.pop(key, None)
@@ -715,7 +729,8 @@ def link(a):
         p.pop("source", None)
         p["github"] = {**config, "last": now(), "error": "", "paused": False}
         for r in rows.values():
-            import_row(p, r)
+            if not r["archived"]:
+                import_row(p, r)
         return p["id"]
 
 
@@ -829,6 +844,15 @@ def apply_rules(p, task, previous):
         save(p, edit, "GitHub rule")
 
 
+def just_created(remote):
+    """GitHub can need a few seconds to list a draft it has just accepted."""
+    sent = remote.get("sentAt")
+    if not sent:
+        return False
+    age = dt.datetime.now().astimezone() - dt.datetime.fromisoformat(sent)
+    return age < dt.timedelta(minutes=2)
+
+
 def sync_board(ident):
     p = get(load()["projects"], ident)
     config = p["github"]
@@ -852,6 +876,8 @@ def sync_board(ident):
         entries = []
         matches = {}
         changes = {}
+        failures = []
+        created = {}
         markers = {r["marker"]: r for r in rows.values() if r["marker"]}
         for t in p["tasks"]:
             previous = t.get("remote")
@@ -860,6 +886,8 @@ def sync_board(ident):
             if previous:
                 key = previous["item"]
                 if key not in rows:
+                    if just_created(previous):
+                        continue
                     if not previous.get("removed"):
                         changes[t["id"]] = [
                             Change("Removed from board", "RemovedFromProjectV2Event")
@@ -867,18 +895,33 @@ def sync_board(ident):
                     matches[t["id"]] = (None, t, None)
                     continue
                 r = rows.pop(key)
+                if previous.get("removed"):
+                    # Trellis archived this copy itself. That is not an edit to push.
+                    t = {**t, "archived": previous["base"]["archived"]}
                 changes[t["id"]] = gh.incoming(t, r, g.get("viewer"))
             else:
                 r = markers.get(t["id"])
                 if r:
                     rows.pop(r["meta"]["item"], None)
-                else:
-                    ensure(
-                        t["status"] in g["options"],
-                        "This card status is missing on GitHub.",
+                elif t["status"] not in g["options"]:
+                    failures.append(
+                        t["title"] + ": This card status is missing on GitHub."
                     )
+                    continue
+                else:
                     r = gh.create(g, t)
-            conflict = gh.reconcile(g, t, r)
+                    r["meta"]["sentAt"] = now()
+                    created[t["id"]] = {**r["meta"], "base": gh.values(r)}
+            try:
+                conflict = gh.reconcile(g, t, r, p)
+            except ValueError as error:
+                # GitHub can reject one card, for example an unknown assignee.
+                # Its edits stay queued here while the rest of the board syncs.
+                failures.append(t["title"][:60] + ": " + str(error))
+                if len(failures) > 4:
+                    raise
+                continue
+            created.pop(t["id"], None)
             matches[t["id"]] = (r, t, conflict)
         attribution = Attribution(p, changes, matches, gh, since, observed)
         with locked() as db:
@@ -892,8 +935,10 @@ def sync_board(ident):
                 if "parts" not in entry:
                     attribution.attribute(entry)
             record(None, [Change(text) for text in gh.board_changes(config, g)])
-            dest["github"].update(g, error="")
+            dest["github"].update(g, error=" · ".join(failures)[:400])
             for t in list(dest["tasks"]):
+                if t["id"] in created:
+                    t["remote"] = created[t["id"]]
                 if t["id"] not in matches:
                     continue
                 r, old, conflict = matches[t["id"]]
@@ -916,11 +961,17 @@ def sync_board(ident):
                     if old.get("remote")
                     else False
                 )
+                if t.get("remote", {}).get("removed"):
+                    t["archived"] = old["archived"]
                 merge_row(t, r, old, conflict)
+                if "sent" in r:
+                    t["sharedReason"] = r["sent"]
                 record(t, changes.get(t["id"]))
                 if eligible:
                     apply_rules(dest, t, old.get("remote"))
             for r in rows.values():
+                if r["archived"]:
+                    continue
                 task = import_row(dest, r)
                 apply_rules(dest, task, None)
                 record(
@@ -1207,6 +1258,7 @@ def main():
                         "checkpoints",
                         "handoff",
                         "privateNote",
+                        "sharedReason",
                     ]
                 }
                 for t in p["tasks"]

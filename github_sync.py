@@ -18,6 +18,10 @@ STATES = {
 }
 KEYS = ("title", "notes", "status", "archived", "owners")
 MARKER = re.compile(r"(?:\n\n)?<!-- trellis-card:([a-f0-9]{10}) -->\s*$")
+SHARED = re.compile(
+    r"(?:\n\n)?<!-- trellis-status -->\n\*\*Status:\*\* (.*?)\n<!-- /trellis-status -->",
+    re.DOTALL,
+)
 
 
 def status_key(label):
@@ -118,7 +122,7 @@ QUERY = """query($id:ID!,$cursor:String){
  fields(first:100){nodes{...on ProjectV2FieldCommon{id name updatedAt}}}
  views(first:100){nodes{id name updatedAt}}
  field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
- items(first:80,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
+ items(first:80,after:$cursor,archivedStates:[ARCHIVED,NOT_ARCHIVED]){totalCount pageInfo{hasNextPage endCursor} nodes{
   id isArchived updatedAt creator{login}
   fieldValues(first:30){nodes{...on ProjectV2ItemFieldValueCommon{
     createdAt updatedAt creator{login} field{...on ProjectV2FieldCommon{name}}}}}
@@ -220,7 +224,6 @@ def decode(item, opts):
     if status and not key:
         raise ValueError("GitHub status changed during sync. Retry.")
     body = (content.get("body") or "").replace("\r\n", "\n")
-    marker = MARKER.search(body)
     meta = dict(
         item=item["id"],
         itemUpdatedAt=item["updatedAt"],
@@ -257,9 +260,8 @@ def decode(item, opts):
             and v.get("createdAt")
             and v["createdAt"] == v.get("updatedAt")
         },
-        marker=marker.group(1) if marker else "",
+        **split(body),
         title=content["title"],
-        notes=MARKER.sub("", body),
         owners=", ".join(sorted(meta["assignees"], key=str.lower)),
         status=key or "todo",
         archived=item["isArchived"],
@@ -319,8 +321,44 @@ def fetch(ident, retries=2):
     ), rows
 
 
-def body(notes, marker):
+def body(notes, marker, shared=""):
+    if shared:
+        notes += (
+            "\n\n<!-- trellis-status -->\n**Status:** "
+            + shared
+            + "\n<!-- /trellis-status -->"
+        )
     return notes + ("\n\n<!-- trellis-card:" + marker + " -->" if marker else "")
+
+
+def split(text):
+    """Separate a GitHub description from the parts Trellis adds to it."""
+    marker = MARKER.search(text)
+    text = MARKER.sub("", text)
+    shared = SHARED.search(text)
+    return dict(
+        marker=marker.group(1) if marker else "",
+        shared=shared.group(1) if shared else "",
+        notes=SHARED.sub("", text),
+    )
+
+
+def reason_change(p, t, kind):
+    """The reason to show on GitHub, or None if nothing changed on this Mac.
+
+    Reasons are private unless the board shares them. Issues and pull requests
+    can be visible to more people than the board, so only drafts receive them.
+    """
+    sent = t.get("sharedReason", "")
+    if kind != "DraftIssue":
+        return None
+    if p.get("shareReasons") != "on":
+        wanted = ""
+    elif t["archived"]:
+        return None
+    else:
+        wanted = t["reason"]
+    return wanted if wanted != sent else None
 
 
 def create(g, t):
@@ -364,7 +402,7 @@ def names(raw):
     return logins
 
 
-def push(g, r, changes):
+def push(g, r, changes, shared=None):
     m = r["meta"]
     if "status" in changes and changes["status"] not in g["options"]:
         raise ValueError(
@@ -375,8 +413,12 @@ def push(g, r, changes):
     text = {}
     if "title" in changes:
         text["title"] = changes["title"]
-    if "notes" in changes:
-        text["body"] = body(changes["notes"], r["marker"])
+    if "notes" in changes or shared is not None:
+        text["body"] = body(
+            changes.get("notes", r["notes"]),
+            r["marker"],
+            r.get("shared", "") if shared is None else shared,
+        )
     if "owners" in changes:
         accounts = names(changes["owners"])
         text["assigneeIds"] = [
@@ -435,13 +477,18 @@ def pending(p):
     for t in p["tasks"]:
         r = t.get("remote")
         if (not r and not t["archived"]) or (
-            r and not r.get("removed") and r["base"] != values(t)
+            r
+            and not r.get("removed")
+            and (
+                r["base"] != values(t)
+                or reason_change(p, t, r.get("kind")) is not None
+            )
         ):
             return True
     return False
 
 
-def reconcile(g, t, r):
+def reconcile(g, t, r, p=None):
     """Three-way merge. Never replace a concurrently changed field without a choice."""
     remote = t.get("remote", {})
     base = remote.get("base", values(r))
@@ -460,8 +507,16 @@ def reconcile(g, t, r):
         changes["status"] = t["status"]
     if conflicts:
         return conflicts
-    if changes:
-        push(g, r, changes)
+    shared = reason_change(p, t, r["meta"].get("kind")) if p else None
+    if shared is not None:
+        r["sent"] = shared
+        # Someone else's text can only be replaced, never removed.
+        if shared == r.get("shared", "") or (
+            not shared and r.get("shared") != t.get("sharedReason")
+        ):
+            shared = None
+    if changes or shared is not None:
+        push(g, r, changes, shared)
         r.update(changes)
     return {}
 
@@ -487,10 +542,13 @@ def incoming(t, row, viewer):
     old, meta = t["remote"], row["meta"]
     base = t.get("conflict", old["base"])
     changes = []
-    if old.get("removed"):
+    # Copies marked removed by versions that never listed archived items.
+    if old.get("removed") and not row["archived"]:
         changes.append(Change("Restored to board", "AddedToProjectV2Event"))
     for key in KEYS:
         if base[key] == row[key] or t[key] == row[key]:
+            continue
+        if key == "archived" and old.get("removed"):
             continue
         if key == "status":
             changes.append(

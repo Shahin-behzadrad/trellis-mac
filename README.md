@@ -77,7 +77,7 @@ Pull requests on connected GitHub Projects show available branch, review, merge 
 
 1. **Add project** creates a personal board. Choose a folder if you want to use Claude Code there. The Orbit Studio demo is fictional and starts unlinked. Hide it in **Manage projects**.
 2. **New task** opens the editor. Give it a date or use **Next year** to pick January 1 of the following year. The **Roadmap** groups work by target month. Dates are planning aids. They never trigger implementation or reminders.
-3. Drag between **To do**, **In progress**, **Waiting**, **On staging**, **Done** and **Blocked**. Waiting requires a person and a reason. Blocked requires a reason. Open a card for notes, history, status reasons and cover art. Archive completed work to omit it from the handoff.
+3. Drag between **To do**, **In progress**, **Waiting**, **On staging**, **Done** and **Blocked**. Waiting requires a person and a reason. Blocked requires a reason. That reason is cleared when the card leaves the status. Other moves keep the reason. Open a card for notes, history, status reasons and cover art. Archive completed work to omit it from the handoff.
 4. **Claude Code → Enable hook** opts in to the handoff. Start a new session in a linked folder. Try “Show the Trellis tasks waiting for review. Which ones are planned for next year?” In an existing session, ask Claude to run the list command below.
 
 To personalize a board, open **Project settings → Choose picture** and save. The picture appears in the sidebar, board header, menu bar board and desktop widget. Use **Change picture** or **Remove** to switch pictures or return to the project’s initial. Trellis keeps a small copy with the local board data.
@@ -127,10 +127,11 @@ To add the native desktop widget, Control-click the wallpaper, choose **Edit Wid
 | --- | --- |
 | Title, description, assignees, project status, archive state | Two-way. Editing shared text and assignees also edits the underlying issue, pull request or draft. |
 | New cards | New Trellis cards become shared project drafts. Draft descriptions include a hidden ID for retry recovery. New GitHub items appear locally. |
-| Project membership | Items removed on GitHub remain as archived, read-only local copies. Archive to hide a card on both boards. |
+| Project membership | Items removed on GitHub remain as archived, read-only local copies. Archive to hide a card on both boards. Restore it from either side. Items archived on GitHub before you connected are not imported. |
 | Status | Uses the project's single-select Status field. Include Todo and any of In progress, Waiting, On staging, Done and Blocked. Unknown or duplicate mappings stop sync. Unset statuses display under To do. A move changes the project field. GitHub automations may take further actions. |
 | Area | Imported as the local tag. |
-| Attachments, target dates, private reasons, waiting contacts, priority, covers and history | Local only. Put details intended for teammates in the shared description. Edit custom field values, view filters and manual sort order on GitHub. |
+| Status reasons | Private by default. **Project settings → Status reasons on GitHub** can add the current reason below the description of draft cards. This is one-way and includes existing reasons. Issues and pull requests never receive reasons. Switching back to private removes the text Trellis added. |
+| Attachments, target dates, waiting contacts, priority, covers and history | Local only. Put details intended for teammates in the shared description. Edit custom field values, view filters and manual sort order on GitHub. |
 
 While running, Trellis queues local changes for sync and polls GitHub about once a minute. Network failures, access changes or conflicting edits can delay updates. For background sync after quitting, run `./background-sync.sh enable` from the source directory. This installs a per-user LaunchAgent that checks linked projects every minute. Use `./background-sync.sh disable` to remove it. Pause a board before restoring backups or making edits you want to review before sharing. Resuming sync can publish those edits.
 

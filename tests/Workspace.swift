@@ -114,7 +114,23 @@ final class WorkspaceCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandl
       click("scope");
       check(!ids().includes("jump/y/") && ids().includes("jump/x/"),"Respect scope and clear stale filter");
       click("scope");
-      receive({rev:3,projects:[]},false);
+      shared.path="";
+      const explained={...base,id:"r",reason:"Built and tested"};
+      receive({rev:3,projects:[{...local,tasks:[explained]},shared]},false);
+      click("project/x");click("task/r");
+      const why=find("[name=reason]");
+      choose("[name=status]","done");
+      check(why.value==="Built and tested","A move keeps the explanation");
+      choose("[name=status]","waiting");
+      check(why.value==="","Waiting asks for its own reason");
+      choose("[name=status]","done");
+      check(why.value==="Built and tested","The explanation returns");
+      click("cancel");
+      click("project/y");click("settings");
+      check(find("[name=shareReasons]").value==="off","Reasons are private by default");
+      click("cancel");
+      click("hub/today");
+      receive({rev:4,projects:[]},false);
       check(find(".updates .blank"),"Empty updates");
       return true;
       """#

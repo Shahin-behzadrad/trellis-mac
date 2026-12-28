@@ -21,6 +21,11 @@ import Foundation
     try Store.change(project.id, waiting.id, waiting.version)
     let resumed = Store.projects.first!.tasks.first!
     precondition(resumed.status == "progress" && resumed.person.isEmpty && resumed.reason.isEmpty)
+    // An explanation survives a move. Only a reason for waiting or blocked is dropped.
+    let review = Store.projects.first!.tasks.first(where: { $0.status == "todo" && !$0.reason.isEmpty })!
+    try Store.change(project.id, review.id, review.version)
+    precondition(Store.projects.first!.tasks.first!.id == review.id)
+    precondition(Store.projects.first!.tasks.first!.reason == review.reason)
     let initial = Store.entry().project!
     let alternate = Store.projects.first { $0.id != initial.id }!
     _ = try await TrellisAction("projects", initial.id).perform()

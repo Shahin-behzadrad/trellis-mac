@@ -325,7 +325,7 @@ function githubPanel() {
           'required type="url" placeholder="https://github.com/orgs/your-team/projects/1"',
         ) +
         '<label class="public"><input type="checkbox" name="allowPublic"> Allow a public board</label>' +
-        "<p>Future title, description, status, assignee and archive changes sync both ways. New tasks become shared drafts. Attachments, private status reasons, dates, priority and covers stay on this Mac.</p>",
+        "<p>Future title, description, status, assignee and archive changes sync both ways. New tasks become shared drafts. Attachments, status reasons, dates, priority and covers stay on this Mac. You can share reasons on drafts later in Project settings.</p>",
       submit("Connect and sync"),
     );
     return;
@@ -370,7 +370,9 @@ function githubPanel() {
       stamp(g.last) +
       "</p>" +
       (g.error ? '<p class="danger">' + esc(g.error) + "</p>" : "") +
-      "<p>Every minute while Trellis runs, it checks for remote edits. Local changes queue immediately. New tasks become drafts. Editing a title, description or assignee updates the underlying GitHub item.</p><p>Attachments, private status reasons, dates, priority and covers stay local. Archiving hides the item on both boards.</p></div>" +
+      "<p>Every minute while Trellis runs, it checks for remote edits. Local changes queue immediately. New tasks become drafts. Editing a title, description or assignee updates the underlying GitHub item.</p><p>Attachments, dates, priority and covers stay local. Status reasons " +
+      (p.shareReasons === "on" ? "are shared on draft cards" : "stay local") +
+      ". Archiving hides the item on both boards.</p></div>" +
       button("visit", "open", "Open GitHub board", "secondary") +
       conflicts,
     button("pause", "", g.paused ? "Resume sync" : "Pause sync") +
@@ -1349,7 +1351,14 @@ function updateStatus() {
   f.person.closest("label").hidden = !!p.github && !wait;
   f.reason.required = why;
   if (t.id && t.status !== s) {
-    if (f.reason.value === t.reason) f.reason.value = "";
+    // Waiting and blocked need their own reason. Other moves keep the explanation.
+    const own = why || ["waiting", "blocked"].includes(t.status);
+    if (own && f.reason.value === t.reason) {
+      f.reason.value = "";
+      editing.reasonCleared = true;
+    } else if (!own && editing.reasonCleared && !f.reason.value) {
+      f.reason.value = t.reason;
+    }
     if (f.person.value === t.person && t.status === "waiting")
       f.person.value = "";
   }
@@ -1409,7 +1418,9 @@ function projectForm(x) {
       workPreferences(x)+
       field("Custom assistant executable (optional)","customCLI",x?.customCLI,4096,'placeholder="/absolute/path/to/assistant"')+
       (x?.github?dropdown("Automatic GitHub moves","rules",{off:"Off",review:"Review changes only",deploy:"Successful deployments only",both:"Review and deployment changes"},x.rules||"off")+
-        "<p>These moves sync to GitHub. New open PRs go to Waiting, requested changes to In progress, successful staging to On staging and production to Done.</p>":"")+
+        "<p>These moves sync to GitHub. New open PRs go to Waiting, requested changes to In progress, successful staging to On staging and production to Done.</p>"+
+        dropdown("Status reasons on GitHub","shareReasons",{off:"Private, on this Mac",on:"Shared on draft cards"},x.shareReasons||"off")+
+        "<p>Sharing adds each card’s current reason below its GitHub draft description, where everyone with access to the board can read it. This includes reasons you already wrote. Issues and pull requests never receive reasons. Switching back to private removes the text Trellis added. GitHub may keep earlier versions.</p>":"")+
 
       dropdown("Claude account", "claudeProfile", Object.fromEntries([
         ["", "Default account"],

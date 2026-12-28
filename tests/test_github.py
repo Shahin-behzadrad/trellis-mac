@@ -235,6 +235,216 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.sync()["notes"], "remote")
         self.assertEqual(self.calls, [])
 
+    def test_remote_move_keeps_an_explanation(self):
+        t = self.sync()
+        self.save(id=t["id"], reason="Built and tested")
+        self.r["item"]["status"] = "done"
+        t = self.sync()
+        self.assertEqual((t["status"], t["reason"]), ("done", "Built and tested"))
+        # A reason for waiting says nothing about the next status.
+        self.save(id=t["id"], status="waiting", person="Alex", reason="Needs a reply")
+        self.sync()
+        self.r["item"]["status"] = "waiting"
+        self.sync()
+        self.r["item"]["status"] = "progress"
+        t = self.sync()
+        self.assertEqual((t["status"], t["reason"]), ("progress", ""))
+
+    def test_local_move_keeps_an_explanation(self):
+        t = self.sync()
+        self.save(id=t["id"], reason="Half done")
+        self.save(id=t["id"], status="progress")
+        t = self.read()["tasks"][0]
+        self.assertEqual(t["reason"], "Half done")
+        with self.assertRaisesRegex(ValueError, "Add the reason"):
+            self.save(id=t["id"], status="waiting", person="Alex")
+        self.save(id=t["id"], status="waiting", person="Alex", reason="Reply")
+        self.save(id=t["id"], status="done")
+        self.assertEqual(self.read()["tasks"][0]["reason"], "")
+
+    def share(self, value):
+        with self.m["locked"]() as db:
+            p = self.m["get"](db["projects"], self.pid)
+            self.m["project"](db, dict(id=p["id"], name=p["name"], shareReasons=value))
+
+    def draft(self):
+        self.r["item"]["meta"]["kind"] = "DraftIssue"
+        self.r["item"]["marker"] = "0123456789"
+
+    def bodies(self):
+        return [
+            a["input"]["body"] for _, a in self.calls if "body" in a.get("input", {})
+        ]
+
+    def publish(self):
+        """Give GitHub the last body Trellis sent, the way a fetch decodes it."""
+        self.r["item"].update(self.gh.split(self.bodies()[-1]))
+
+    def test_reasons_stay_private_unless_shared(self):
+        self.draft()
+        t = self.sync()
+        self.save(id=t["id"], reason="Private")
+        self.assertFalse(self.gh.pending(self.read()))
+        self.sync()
+        self.save(id=t["id"], notes="Shared text")
+        self.sync()
+        self.assertNotIn("Private", str(self.calls))
+
+    def test_shared_reasons_follow_the_card(self):
+        self.draft()
+        t = self.sync()
+        self.save(id=t["id"], reason="Built. Next: review")
+        self.share("on")
+        self.assertTrue(self.gh.pending(self.read()))
+        t = self.sync()
+        self.assertIn("Built. Next: review", self.bodies()[-1])
+        self.assertTrue(self.bodies()[-1].startswith("Old\n\n"))
+        self.assertTrue(self.bodies()[-1].endswith("<!-- trellis-card:0123456789 -->"))
+        self.assertFalse(self.gh.pending(self.read()))
+        self.publish()
+        self.assertEqual(self.r["item"]["notes"], "Old")
+        self.assertEqual(self.r["item"]["marker"], "0123456789")
+        # No echo, no notification, and no repeated writes.
+        self.assertEqual(self.m["sync_all"](), [])
+        self.assertEqual(len(self.bodies()), 1)
+        # Editing the description leaves the shared reason in place.
+        self.save(id=t["id"], notes="New")
+        self.sync()
+        self.assertIn("Built. Next: review", self.bodies()[-1])
+        self.publish()
+        self.assertEqual(self.r["item"]["notes"], "New")
+        # A new reason keeps a description edited on GitHub meanwhile.
+        self.r["item"]["notes"] = "Remote"
+        self.save(id=t["id"], reason="Reviewed")
+        self.assertEqual(self.sync()["notes"], "Remote")
+        self.assertTrue(self.bodies()[-1].startswith("Remote\n\n"))
+        self.assertIn("Reviewed", self.bodies()[-1])
+        self.assertNotIn("Built", self.bodies()[-1])
+        self.publish()
+        # Switching it off takes the text back.
+        self.share("off")
+        self.assertTrue(self.gh.pending(self.read()))
+        self.sync()
+        self.assertEqual(self.bodies()[-1], "Remote\n\n<!-- trellis-card:0123456789 -->")
+        self.assertFalse(self.gh.pending(self.read()))
+
+    def test_another_persons_shared_reason_is_left_alone(self):
+        self.draft()
+        self.r["item"]["shared"] = "From Alex"
+        t = self.sync()
+        self.share("on")
+        self.sync()
+        self.assertEqual(self.calls, [])
+        self.save(id=t["id"], notes="Edited")
+        self.sync()
+        self.assertIn("From Alex", self.bodies()[-1])
+
+    def test_issue_descriptions_never_receive_reasons(self):
+        t = self.sync()
+        self.share("on")
+        self.save(id=t["id"], reason="Private")
+        self.assertFalse(self.gh.pending(self.read()))
+        self.sync()
+        self.assertEqual(self.calls, [])
+
+    def test_new_draft_shares_its_reason(self):
+        self.share("on")
+        self.save(title="Plan", notes="Next year", reason="Waits for budget")
+        self.sync()
+        self.assertIn("Waits for budget", self.bodies()[-1])
+        self.assertTrue(self.bodies()[-1].startswith("Next year\n\n"))
+
+    def test_new_card_survives_a_slow_github_listing(self):
+        with self.m["locked"]() as db:
+            p = self.m["get"](db["projects"], self.pid)
+            ident = self.m["save"](p, dict(title="Plan"), "Test")["id"]
+        self.sync()
+        find = lambda: self.m["get"](self.read()["tasks"], ident)
+        self.save(id=ident, notes="Edited at once")
+        self.sync()
+        self.assertFalse(find()["archived"])
+        self.assertFalse(find()["remote"].get("removed"))
+        self.assertTrue(self.gh.pending(self.read()))
+        created = [q for q, _ in self.calls if "addProjectV2DraftIssue" in q]
+        self.assertEqual(len(created), 1)
+        # Still missing long after it was created: it really was deleted.
+        with self.m["locked"]() as db:
+            t = self.m["get"](self.m["get"](db["projects"], self.pid)["tasks"], ident)
+            t["remote"]["sentAt"] = "2026-01-01T00:00:00+00:00"
+        self.sync()
+        self.assertTrue(find()["remote"]["removed"])
+
+    def test_card_that_returns_is_not_archived_on_github(self):
+        t = self.sync()
+        rows, self.r = self.r, {}
+        self.assertTrue(self.sync()["archived"])
+        self.r = rows
+        t = self.sync()
+        self.assertFalse(t["archived"])
+        self.assertFalse(t["remote"].get("removed"))
+        self.sync()
+        self.assertEqual(self.calls, [])
+
+    def test_one_rejected_card_does_not_stop_the_board(self):
+        t = self.sync()
+        api = self.gh.api
+
+        def reject(q, **args):
+            if "query($login" in q:
+                raise ValueError("Could not resolve to a User")
+            return api(q, **args)
+
+        with self.m["locked"]() as db:
+            p = self.m["get"](db["projects"], self.pid)
+            bad = self.m["save"](p, dict(title="Typo", owners="nobody"), "Test")["id"]
+        self.r["item"]["notes"] = "Remote"
+        self.save(id=t["id"], status="progress")
+        with patch.object(self.gh, "api", reject):
+            self.m["sync_all"]()
+            error = self.read()["github"]["error"]
+            self.r["item"]["status"] = "progress"
+            self.m["sync_all"]()
+        self.assertIn("Typo: Could not resolve", error)
+        p = self.read()
+        good = self.m["get"](p["tasks"], t["id"])
+        self.assertEqual((good["notes"], good["status"]), ("Remote", "progress"))
+        # The rejected card keeps its edit and is not created twice.
+        self.assertEqual(self.m["get"](p["tasks"], bad)["owners"], "nobody")
+        created = [q for q, _ in self.calls if "addProjectV2DraftIssue" in q]
+        self.assertEqual(len(created), 1)
+
+    def test_unreachable_github_changes_nothing(self):
+        t = self.sync()
+        self.save(id=t["id"], title="Local")
+        self.r["item"]["notes"] = "Remote"
+        with patch.object(self.gh, "api", side_effect=OSError("offline")):
+            self.m["sync_all"]()
+        t = self.read()["tasks"][0]
+        self.assertEqual((t["title"], t["notes"]), ("Local", "Old"))
+        self.assertIn("offline", self.read()["github"]["error"])
+
+    def test_archived_cards_stay_linked(self):
+        t = self.sync()
+        self.assertIn("archivedStates:[ARCHIVED,NOT_ARCHIVED]", self.gh.QUERY_DEPLOY)
+        self.r["old"] = copy.deepcopy(self.r["item"])
+        self.r["old"]["meta"]["item"] = "old"
+        self.r["old"]["archived"] = True
+        self.assertEqual(self.m["sync_all"](), [])
+        self.assertEqual(len(self.read()["tasks"]), 1)
+        # Earlier versions marked an archived card as removed and read-only.
+        with self.m["locked"]() as db:
+            card = self.m["get"](db["projects"], self.pid)["tasks"][0]
+            card["archived"] = card["remote"]["removed"] = True
+        self.r["item"]["archived"] = True
+        self.assertEqual(self.m["sync_all"](), [])
+        t = self.sync()
+        self.assertTrue(t["archived"])
+        self.assertFalse(t["remote"].get("removed"))
+        self.save(id=t["id"], archived=False)
+        self.assertFalse(self.sync()["archived"])
+        self.assertIn("unarchiveProjectV2Item", self.calls[-1][0])
+        self.assertEqual(len(self.calls), 1)
+
     def test_draft_and_private_files(self):
         self.save(title="Plan", notes="Next year", attach=[str(ROOT / "icon.png")])
         t = self.sync()

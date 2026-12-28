@@ -322,7 +322,7 @@ def serve(project, get, locked, session):
                     in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
                     else "2025-06-18",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "trellis", "version": "1.6.2"},
+                    "serverInfo": {"name": "trellis", "version": "1.6.3"},
                 }
             elif method == "ping":
                 result = {}

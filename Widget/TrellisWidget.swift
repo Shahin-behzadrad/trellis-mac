@@ -182,7 +182,7 @@ enum Store {
     row["version"] = version + 1
     row["updated"] = stamp
     row["history"] = history
-    row["reason"] = ""
+    if ["waiting", "blocked"].contains(decoded.status) { row["reason"] = "" }
     row["person"] = person
     tasks.remove(at: ti)
     tasks.insert(row, at: 0)
