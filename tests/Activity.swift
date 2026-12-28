@@ -46,6 +46,16 @@ final class ActivityCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       check(!find(".appUpdate"), "No update when current");
       updateState("1.10.0", false);
       check(find("aside .appUpdate").title.includes("1.10.0"), "Update in sidebar");
+      startUpdate("1.9.9");
+      check(!find("#root").inert && find("aside .appUpdate"), "Ignore a superseded update prompt");
+      find('[data-act="settings"]').click();
+      startUpdate("1.10.0");
+      check(!find("#root").inert && find("#modal").open, "Keep the editor open when an update is requested");
+      find('#modal [data-act="cancel"]').click();
+      startUpdate("1.10.0");
+      check(find("#root").inert && find("aside .appUpdate").textContent.includes("Updating"),"Update from the prompt");
+      startUpdate("1.10.0");
+      updateState("1.10.0", false);
       find('[data-act="sidebar"]').click();
       check(find("header .appUpdate"), "Collapsed update");
       find(".appUpdate").click();
@@ -88,11 +98,12 @@ final class ActivityCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       if case .failure(let error) = result { print(error as NSError); exit(1) }
       let messages = self.messages.filter { $0["op"] as? String != "endFiles" }
       precondition(messages.compactMap { $0["op"] as? String } == [
-        "checkForUpdates", "installUpdate", "seen", "chooseProjectPicture", "project", "project",
+        "checkForUpdates", "installUpdate", "installUpdate", "seen", "chooseProjectPicture", "project", "project",
       ])
-      precondition(messages[2]["ids"] as? [String] == ["1"])
-      precondition((messages[4]["picture"] as? String)?.hasPrefix("iVBORw0") == true)
-      precondition(messages[5]["picture"] as? String == "")
+      precondition(messages[1...2].allSatisfy { $0["version"] as? String == "1.10.0" })
+      precondition(messages[3]["ids"] as? [String] == ["1"])
+      precondition((messages[5]["picture"] as? String)?.hasPrefix("iVBORw0") == true)
+      precondition(messages[6]["picture"] as? String == "")
       print("Passed sidebar update popover, live update button, project picture, activity and read receipt checks")
       exit(0)
     }

@@ -24,7 +24,7 @@ This builds and locally signs the app, installs it in `~/Applications`, and open
 
 Trellis 1.5.3 and later check for releases at launch and about every 30 seconds while running. After connection failures, checks back off and resume automatically. This works with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
 
-Starting with 1.5.4, choose **Trellis → Check for Updates…** to check immediately and see the result. Use **Update** on the board when you’re ready to install a release.
+Choose **Trellis → Check for Updates…** to check immediately. Starting with 1.6.2, when a new version is available, choose **Update** in the dialog to install it and restart Trellis. Choose **Cancel** to keep working. The **Update** button stays available in the sidebar.
 
 In 1.5.5 and later, you can also click the **Trellis** logo and version below **Manage projects** in the sidebar and choose **Check for Updates…**.
 
@@ -138,9 +138,9 @@ While running, Trellis queues local changes for sync and polls GitHub about once
 
 ![Issue editor with a fictional GitHub discussion](docs/discussion.png)
 
-Cards show a comment count. Open an issue or pull request to read its conversation beside the task editor. The refresh button runs a board sync, including queued edits. New comments appear without replacing your draft. Select the arrow beside a comment to open its permalink, or **Reply on GitHub** to join the conversation. Inline code review threads stay on GitHub.
+Open a synced GitHub issue or pull request to see **Comments** beside the task editor, even when the thread is empty. Local tasks, saved issue links and GitHub project drafts have no synced conversation. If a draft becomes an issue on GitHub, the panel appears on the next sync. The refresh button runs a board sync, including queued edits. New comments appear without replacing your draft. Select the arrow beside a comment to open its permalink, or **Reply on GitHub** to join the conversation. Inline code review threads stay on GitHub.
 
-Comments render Markdown locally, including headings, bold text, nested lists, checklists, code, tables, quotes and issue references. Existing GitHub descriptions open in **Preview**. Choose **Write** to edit the Markdown source, including task checkboxes, and **Preview** to check your draft. Both modes save the same source text. Raw HTML is shown as text and linked images open on request. Trellis asks before opening web links outside GitHub.
+Comments render Markdown locally, including headings, bold text, nested lists, checklists, code, tables, quotes and issue references. Existing cards open in **Preview**, even with an empty description. New cards start in **Write**. Choose **Write** to edit the Markdown source, including task checkboxes, and **Preview** to check your draft. Both modes save the same source text. Raw HTML is shown as text and linked images open on request. Trellis asks before opening web links outside GitHub.
 
 Click the bell on the board or in the menu bar dropdown for the last 150 updates in that project. Open a card to clear its unread dot or choose **Mark all read**. The first sync loads prior comments quietly. Subsequent checks flag new comments by others, comment edits and removals, title and description changes, status moves, assignments, archive changes, item additions and removals, issue state and changes to board settings. Trellis also checks timestamps for supported custom fields among the first 30 values per item and the first 100 board fields and views.
 

@@ -67,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     menuItem !== updateMenuItem || (!manualCheckPending && !installing)
   }
 
-  private func reportUpdateCheck(_ title: String, _ detail: String) {
+  private func reportUpdateCheck(_ title: String, _ detail: String, version: String? = nil) {
     guard manualCheckPending else { return }
     manualCheckPending = false
     guard !installing else { return }
@@ -75,8 +75,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = detail
-    alert.addButton(withTitle: "OK")
-    alert.beginSheetModal(for: board)
+    guard let version else {
+      alert.addButton(withTitle: "OK")
+      alert.beginSheetModal(for: board)
+      return
+    }
+    alert.addButton(withTitle: "Update")
+    alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    alert.beginSheetModal(for: board) { [weak self] response in
+      guard let self, response == .alertFirstButtonReturn else { return }
+      self.call(self.main, "startUpdate(version)", ["version": version])
+    }
   }
 
   private func reportUpdateCheckFailure() {
@@ -104,8 +113,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         }
         if let latest {
           reportUpdateCheck(
-            "Update available",
-            "Trellis \(latest.version) is available. Click Update on the board when you’re ready to install it.")
+            "Trellis \(latest.version) is available",
+            "The update is ready to install. Update now and restart Trellis?",
+            version: latest.version)
         } else {
           reportUpdateCheck(
             "You’re up to date", "Trellis \(current) is the latest version available for this Mac.")
@@ -119,8 +129,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
   }
 
-  func installUpdate() {
-    guard !installing, let update else { showUpdate(); return }
+  func installUpdate(version: String) {
+    guard !installing, let update, update.version == version else { showUpdate(); return }
     installing = true
     hideMini()
     // Drain queued edits and any in-flight GitHub sync before replacing resources.
@@ -145,6 +155,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
   var serviceText: String?
   var queuedURL: [String: Any]?
   var ready = false
+  // The empty toolbar positions the traffic lights in windowed mode, but
+  // AppKit draws it over the WebKit header in full screen.
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    board.toolbar = nil
+  }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    window.toolbar = NSToolbar()
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    board.toolbar = NSToolbar()
+  }
+
   func applicationDidFinishLaunching(_ note: Notification) {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     buildMenus()
@@ -156,6 +180,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
       contentRect: NSRect(x: 0, y: 0, width: w, height: h),
       styleMask: [.titled, .miniaturizable, .closable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
+    board.delegate = self
     board.titlebarAppearsTransparent = true
     board.titleVisibility = .hidden
     // Let AppKit inset the window controls within the floating sidebar.
@@ -437,7 +462,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     guard !installing else { return }
     switch op {
     case "checkForUpdates": if v === main { requestUpdateCheck() }
-    case "installUpdate": if v === main { installUpdate() }
+    case "installUpdate":
+      if v === main, let version = a["version"] as? String { installUpdate(version: version) }
     case "sidebar": workspaceView.sidebar.isHidden = a["collapsed"] as? Bool ?? false
     case "shortcut":
       if let value = a["value"] as? String, ["shift","control","off"].contains(value) {

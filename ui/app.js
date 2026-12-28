@@ -210,7 +210,7 @@ function receive(data, mine) {
   if(queuedSelection){captureSelection(queuedSelection);queuedSelection=null}
   if (modal.open && p?.github) {
     if ($("#events")) drawActivity();
-    if ($("#discussion")) drawDiscussion();
+    drawDiscussion();
   }
   if (queued) {
     let a = queued;
@@ -396,6 +396,19 @@ function updateButton() {
   return button("installUpdate", "sync", installing ? "Updating…" : "Update",
     "appUpdate", "Install Trellis " + updateVersion + " and restart");
 }
+function startUpdate(version) {
+  if (widget || installing) return;
+  if (!version || version !== updateVersion) {
+    toast("The available update changed. Check for updates again.");
+    return;
+  }
+  if (pending || modal.open) {
+    toast("Finish your edits and close the dialog before updating.");
+    return;
+  }
+  updateState(version, true);
+  send("installUpdate", { version });
+}
 function appMenu(open) {
   return '<details id="appMenu" class="appMenu"' + (open ? ' open' : '') + '>' +
     '<summary id="appIdentity" class="appIdentity">' +
@@ -470,13 +483,37 @@ function drawActivity() {
   read.setAttribute("aria-label", read.title);
 }
 function drawDiscussion() {
-  const panel = $("#discussion");
-  if (!panel || !modal.open || editing?.kind !== "task") return;
-  const task = p.tasks.find(t => t.id === editing.t.id);
-  if (!task?.remote) return;
-  const comments = task.remote.comments;
-  const state = p.github.error ? "Sync error · Showing saved comments" :
-    p.github.paused ? "Sync paused" : "Checked " + stamp(p.github.last);
+  if (!modal.open || editing?.kind !== "task" || !p?.github || editing.project !== p.id) return;
+  const task = editing.t.id ? p.tasks.find(t => t.id === editing.t.id) : editing.t;
+  if (!task) return;
+  const remote = task.remote;
+  const hasThread = remote && remote.kind !== "DraftIssue" &&
+    (remote.kind === "Issue" || remote.kind === "PullRequest" || remote.number || remote.url);
+  const label = remote?.number ? "GitHub #" + remote.number :
+    hasThread ? (remote.kind === "PullRequest" ? "GitHub pull request" : "GitHub issue") : "GitHub draft";
+  const shared = icon("github") + "<span>" + esc(label) + " · Shared with project members" +
+    (task.id && !hasThread ? "<br>Comments are available on issues and pull requests." : "") +
+    "</span>" + (remote?.url ? small("issue/" + task.id, "open", "Open on GitHub") : "");
+  if (editing.shared !== shared) {
+    modal.querySelector(".shared").innerHTML = shared;
+    editing.shared = shared;
+  }
+  // A sync can turn a draft into an issue while the editor is open.
+  // Insert the thread beside the form fields without rebuilding the draft.
+  let panel = $("#discussion");
+  if (!hasThread) {
+    panel?.remove();
+    editing.thread = null;
+    return;
+  }
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "discussion";
+    modal.querySelector(".body").after(panel);
+  }
+  const comments = remote.comments;
+  const state = p.github.error ? (comments ? "Sync error · Showing saved comments" : "Sync error") :
+    p.github.paused ? "Sync paused" : p.github.last ? "Checked " + stamp(p.github.last) : "Waiting for GitHub sync";
   const html = '<div class="threadHead flex">' + icon("chat",17) +
     '<strong>Comments</strong><span>' + (comments?.length ?? "…") +
     '</span><div class="grow"></div>' +
@@ -494,7 +531,7 @@ function drawDiscussion() {
     }).join("") : '<div class="noDiscussion">' + icon("chat",24) +
       '<strong>' + (comments ? "No comments yet" : "Waiting for GitHub sync") +
       '</strong></div>') +
-    '</div>' + button("issue/" + task.id, "open", "Reply on GitHub", "reply");
+    '</div>' + (remote.url ? button("issue/" + task.id, "open", "Reply on GitHub", "reply") : "");
   const list = panel.querySelector(".threadList");
   const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 12;
   const top = list?.scrollTop || 0;
@@ -1103,15 +1140,7 @@ function taskForm(id, status) {
       esc(t.title) +
       "</textarea></label>" +
       (p.github
-        ? '<div class="shared">' +
-          icon("github") +
-          "<span>" +
-          (t.remote?.number ? "GitHub #" + t.remote.number : "GitHub draft") +
-          " · Shared with project members</span>" +
-          (t.remote?.url
-            ? small("issue/" + t.id, "open", "Open on GitHub")
-            : "") +
-          "</div>" +
+        ? '<div class="shared"></div>' +
           field(
             "GitHub assignees",
             "owners",
@@ -1214,16 +1243,8 @@ function taskForm(id, status) {
     "taskform",
   );
   initTask();
-  notesMode(Boolean(p.github && t.notes?.trim()));
-  if (t.remote?.url) {
-    const body = modal.querySelector(".body");
-    const split = document.createElement("div");
-    split.className = "editorSplit";
-    body.replaceWith(split);
-    split.append(body);
-    split.insertAdjacentHTML("beforeend", '<div id="discussion"></div>');
-    drawDiscussion();
-  }
+  notesMode(Boolean(id));
+  drawDiscussion();
   if (p.github && id) markRead(id);
   drawFiles();
   send("beginFiles", {
@@ -1567,10 +1588,7 @@ document.addEventListener("click", (e) => {
       if (id === "write") $("#notesEditor").focus();
       break;
     case "installUpdate":
-      if (!widget && !installing && updateVersion && !modal.open) {
-        updateState(updateVersion, true);
-        send("installUpdate");
-      }
+      startUpdate(updateVersion);
       break;
     case "checkForUpdates":
       if (!widget && !installing) {

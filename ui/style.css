@@ -1311,14 +1311,15 @@ blockquote {
 }
 
 /* GitHub discussion stays visible while editing the card. */
-dialog:has(.editorSplit) { width: min(1050px, 96vw); }
-.editorSplit {
+dialog:has(#discussion) { width: min(1050px, 96vw); }
+.taskform:has(#discussion) {
   display: grid;
   grid-template-columns: minmax(396px, 1fr) minmax(0, 1.04fr);
-  min-height: 0;
-  height: min(710px, 91vh - 132px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(842px, 91vh);
 }
-.editorSplit .body, .threadList { min-height: 0; overflow-y: auto; }
+.taskform :is(.dialoghead, footer) { grid-column: 1 / -1; }
+.taskform .body, .threadList { min-height: 0; overflow-y: auto; }
 #discussion {
   display: flex;
   flex-direction: column;

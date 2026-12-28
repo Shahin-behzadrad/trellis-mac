@@ -41,6 +41,64 @@ final class MarkdownCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       check(document.querySelectorAll(".comment").length === 2,"comment refresh");
       check(preview.textContent.includes("New draft"),"preview refresh");
       check(new FormData(document.querySelector(".taskform")).get("notes") === draft,"source round trip");
+      const checkMode = mode => {
+        check(document.querySelector('[data-act="notes/'+mode+'"]').getAttribute("aria-pressed")==="true",mode+" tab selected");
+        check(document.querySelector("#notesEditor").hidden === (mode==="preview"),mode+" editor visibility");
+        check(document.querySelector("#notesPreview").hidden === (mode==="write"),mode+" preview visibility");
+      };
+      const checkPanel = () => {
+        const panel = document.querySelector("#discussion").getBoundingClientRect();
+        const fields = document.querySelector(".taskform .body").getBoundingClientRect();
+        check(panel.left >= fields.right-1 && panel.width > 250 && panel.height > 200 &&
+          panel.right <= innerWidth && panel.bottom <= innerHeight,"Comments visible beside fields");
+      };
+      checkPanel();
+      modal.close();
+      taskForm();
+      checkMode("write");
+      check(!document.querySelector("#discussion"),"No thread on a new GitHub draft");
+      modal.close();
+      task.notes = " ";
+      task.remote = {kind:"Issue",number:1,comments:[]};
+      taskForm("test");
+      checkMode("preview");
+      check(document.querySelector("#notesPreview").textContent.includes("Nothing to preview"),"Empty description");
+      checkPanel();
+      check(document.querySelector("#discussion").textContent.includes("No comments yet") &&
+        !document.querySelector(".reply"),"Issue without URL or comments");
+      modal.close();
+      task.remote = {kind:"DraftIssue",comments:[]};
+      taskForm("test");
+      checkMode("preview");
+      check(!document.querySelector("#discussion") && document.querySelector(".shared").textContent.includes("Comments"),
+        "Explain why a GitHub draft has no comments");
+      document.querySelector('[data-act="notes/write"]').click();
+      const editor = document.querySelector("#notesEditor");
+      editor.value = draft;
+      editor.focus();
+      const converted = {...task,remote:{kind:"Issue",number:2}};
+      const refresh = (rev) => receive({rev,projects:[{...project,tasks:[converted]}]},false);
+      refresh(3);
+      checkPanel();
+      check(document.querySelector("#discussion").textContent.includes("Waiting for GitHub sync"),"Waiting for comments");
+      converted.remote = {...remote,kind:"Issue"};
+      refresh(4);
+      checkMode("write");
+      check(editor===document.activeElement && editor.value===draft,"Keep focus and edits during sync");
+      check(document.querySelector(".reply") && document.querySelectorAll(".comment").length===2,"Thread loaded after sync");
+      modal.close();
+      converted.remote = {kind:"PullRequest",comments:[]};
+      taskForm("test");
+      checkMode("preview");
+      checkPanel();
+      modal.close();
+      receive({rev:5,projects:[{...project,github:null,tasks:[{...task,remote:null,notes}]}]},false);
+      taskForm("test");
+      checkMode("preview");
+      check(!document.querySelector("#discussion"),"Local task has no GitHub thread");
+      modal.close();
+      taskForm();
+      checkMode("write");
       return true;
       """#
     view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
@@ -59,6 +117,7 @@ final class MarkdownCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
 let app = NSApplication.shared
 let test = MarkdownCheck()
 let config = WKWebViewConfiguration()
+config.websiteDataStore = .nonPersistent()
 config.userContentController.add(test, name: "native")
 let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 850, height: 565), configuration: config)
 view.navigationDelegate = test
