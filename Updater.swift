@@ -3,7 +3,7 @@ import CryptoKit
 
 struct TrellisUpdate {
   private static let repository = "Shahin-behzadrad/trellis-mac"
-  static let pollInterval: TimeInterval = 30
+  static let pollInterval: TimeInterval = 86400
 
   private final class StopAtRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(

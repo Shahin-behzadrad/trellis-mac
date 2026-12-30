@@ -22,7 +22,22 @@ final class WorkspaceCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandl
       const click=act=>find('[data-act="'+act+'"]').click();
       receive(data,false);
       click("hub/today");
-      check(document.querySelectorAll(".agenda").length===3,"Two active rows and one pinned");
+      check(document.querySelectorAll(".agenda").length===2,"Pinned work only appears once on Today");
+      for(const theme of ["dark","light"]){
+        preferences.theme=theme;
+        click("banner");
+        const hero=find(".dayhero"), style=getComputedStyle(hero);
+        check(style.overflow==="visible" && style.borderRadius==="0px","Compact header must not clip the count or toggle");
+        check(style.backgroundColor==="rgba(0, 0, 0, 0)" && style.backgroundImage==="none","Compact header should be transparent");
+        const count=find(".dayline:last-child"), toggle=find(".heroactions [data-act=banner]");
+        check(count.textContent.startsWith("2 on your list") && count.getBoundingClientRect().left>=hero.getBoundingClientRect().left,"Count inside the header");
+        check(toggle.getBoundingClientRect().right<=hero.getBoundingClientRect().right+1,"Landscape control fits in the header");
+        click("banner");
+        const expanded=getComputedStyle(find(".dayhero"));
+        check(parseFloat(expanded.borderRadius)>0 && expanded.overflow==="hidden","Restored rounded landscape");
+      }
+      preferences.theme="dark";
+      render();
       click("jump/y/b");
       check(editing.project==="y","Edit correct project");
       click("plan");
@@ -162,7 +177,7 @@ config.websiteDataStore = .nonPersistent()
 config.userContentController.add(test, name: "native")
 let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1400, height: 800), configuration: config)
 view.navigationDelegate = test
-let page = URL(fileURLWithPath: "ui/index.html").standardizedFileURL
+let page = URL(fileURLWithPath: ProcessInfo.processInfo.environment["QA_PAGE"] ?? "ui/index.html").standardizedFileURL
 view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
 DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
   print("WebKit test timed out")

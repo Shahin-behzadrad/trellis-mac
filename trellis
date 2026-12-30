@@ -9,12 +9,16 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_sync as gh
 import workflow as flow
+import team
+import sprints
 from activity import Attribution, Change
 
 os.umask(0o077)
 HOME = Path.home()
+PREVIEW = getattr(sys, "frozen", False) or os.environ.get("TRELLIS_PREVIEW") == "1"
+STORE = "Trellis Preview" if PREVIEW else "Trellis"
 ROOT = Path(
-    os.environ.get("TRELLIS_DATA", HOME / "Library/Application Support/Trellis")
+    os.environ.get("TRELLIS_DATA", HOME / "Library/Application Support" / STORE)
 )
 FILE = ROOT / "boards.json"
 SETTINGS = HOME / ".claude/settings.json"
@@ -162,6 +166,8 @@ def project(db, a):
         color=int(a.get("color", 0)) % 6,
         hidden=bool(a.get("hidden")),
     )
+    if "mode" in a:
+        sprints.mode(p, a["mode"])
     flow.preferences(p, a)
     if "rules" in a:
         ensure(a["rules"] in ("off", "review", "deploy", "both"), "Invalid rules")
@@ -249,7 +255,7 @@ def update_files(p, t, a):
 
 def describe(p, t):
     return {
-        **t,
+        **{k: v for k, v in t.items() if k != "revisions"},
         "attachments": [
             {**f, "path": str(attachment_path(p["id"], t["id"], f["id"], f["name"]))}
             for f in t.get("attachments", [])
@@ -305,6 +311,8 @@ def save(p, a, actor):
     ensure(t["cover"] in COVERS, "Unknown cover")
     if t["date"]:
         dt.date.fromisoformat(t["date"])
+    if not p.get("github") and t["status"] != "waiting" and "assignee" in a:
+        t["person"] = a["assignee"][:100]
     if old and old["status"] != t["status"]:
         if "reason" not in a and explains_status(old["status"], t["status"]):
             t["reason"] = ""
@@ -318,13 +326,57 @@ def save(p, a, actor):
         ensure(t["person"], "Who are you waiting for?")
     t["archived"] = bool(a.get("archived", t["archived"]))
     t["updated"] = now()
+    team.plan(p, t, a, old, t["updated"], actor)
+    if p.get("mode") == "scrum" and t.get("sprint"):
+        sprint = sprints.find(p, t["sprint"])
+        ensure(sprint, "Choose a sprint from the Sprints tab.")
+        if sprint["state"] == "completed" and not t["archived"]:
+            ensure(old and old.get("sprint") == t["sprint"], "Choose an open sprint.")
+            if t["status"] != "done" and (
+                old["status"] == "done" or old.get("archived")
+            ):
+                t["sprint"] = ""
+    if p.get("mode") == "scrum":
+        if not old or "sprint" in a or t.get("sprint") != old.get("sprint"):
+            t["backlog"] = not t.get("sprint")
+    elif "backlog" in a:
+        ensure(type(a["backlog"]) is bool, "Choose Board or Backlog.")
+        t["backlog"] = a["backlog"]
+        if t["backlog"]:
+            t["sprint"] = ""
     flow.plan(p, t, a, old, t["updated"])
+    if (
+        old
+        and actor != "Repeat"
+        and not a.get("decision")
+        and any(
+            t.get(k) != old.get(k)
+            for k in (*FIELDS, *team.FIELDS, *flow.LOCAL, "requires", "backlog")
+        )
+    ):
+        keys = (
+            set(FIELDS)
+            | set(team.FIELDS)
+            | set(flow.LOCAL)
+            | {"requires", "archived", "checked", "owners"}
+        )
+        prior = {
+            k: old.get(k, [] if k in ("checked", "requires") else "") for k in keys
+        }
+        prior["backlog"] = old.get("backlog", False)
+        t["revisions"] = [dict(at=old["updated"], fields=prior)] + old.get(
+            "revisions", []
+        )[:9]
     t["version"] += 1
     change = (
         "Created"
         if not old
         else ("Archived" if t["archived"] else "Restored")
         if old["archived"] != t["archived"]
+        else "Moved to backlog"
+        if t.get("backlog") and not old.get("backlog")
+        else "Scheduled"
+        if old.get("backlog") and not t.get("backlog")
         else "Moved"
         if old["status"] != t["status"]
         else "Edited"
@@ -386,7 +438,7 @@ def session(p, a, actor):
     ensure(not old["archived"] and not p.get("hidden"), "Restore the task first.")
     data = {"id": old["id"], "version": a.get("version", old["version"])}
     op = a["op"]
-    if op in ("start", "resume"):
+    if op == "start" and old["status"] == "todo":
         if not p.get("github") or "progress" in p["github"]["options"]:
             data.update(
                 status="progress",
@@ -601,6 +653,7 @@ def first_run():
                         dt.date.today() + dt.timedelta(days=card.pop("days"))
                     )
                 save(p, card, "Example")
+            team.seed(p)
 
 
 def import_row(p, r):
@@ -646,8 +699,10 @@ def merge_row(t, r, old, conflicts=None):
         # Keep the merge base intact, but still refresh the discussion and activity.
         prev.update(r["meta"])
         t["conflict"] = gh.values(r)
+        t["conflictKeys"] = list(conflicts)
         return
     t.pop("conflict", None)
+    t.pop("conflictKeys", None)
     # All outgoing changes from old succeeded. Never acknowledge incoming
     # changes we haven't applied. The next merge will compare both versions
     # to this common ancestor, including for a newly created draft.
@@ -696,7 +751,11 @@ def merge_row(t, r, old, conflicts=None):
 def link(a):
     p = get(load()["projects"], a["project"])
     ensure(
-        not p.get("github") and not p.get("demo") and not p.get("inbox"),
+        not p.get("github")
+        and not p.get("demo")
+        and not p.get("inbox")
+        and not p.get("iterationSource")
+        and p.get("mode") != "personal",
         "Choose an unlinked project, not the demo.",
     )
     info = gh.resolve(a["url"])
@@ -746,17 +805,24 @@ def git_control(a):
                 "Conflict changed. Reopen GitHub settings.",
             )
             remote = t.pop("conflict")
-            if a["choice"] == "remote":
-                merge_row(
-                    t,
-                    dict(
-                        meta={k: v for k, v in t["remote"].items() if k != "base"},
-                        **remote,
-                    ),
-                    t.copy(),
-                )
-            else:
-                t["remote"]["base"] = remote
+            base = t["remote"]["base"]
+            merged = {}
+            for key, value in remote.items():
+                if value == base[key] or value == t[key]:
+                    merged[key] = t[key]
+                elif t[key] == base[key]:
+                    merged[key] = value
+                else:
+                    choice = a.get("choices", {}).get(key, a.get("choice"))
+                    ensure(
+                        choice in ("local", "remote"),
+                        "Select a value for each conflict.",
+                    )
+                    merged[key] = value if choice == "remote" else t[key]
+            meta = {k: v for k, v in t["remote"].items() if k != "base"}
+            merge_row(t, dict(meta=meta, **merged), t.copy())
+            t["remote"]["base"] = remote
+            if t["version"] == a["version"]:
                 t["version"] += 1
 
 
@@ -783,7 +849,7 @@ def deliver_background(entries):
     binary = HOME / "Applications/Trellis.app/Contents/MacOS/Trellis"
     if (
         not entries
-        or ROOT != HOME / "Library/Application Support/Trellis"
+        or ROOT != HOME / "Library/Application Support" / STORE
         or Path(__file__).resolve().parent != binary.parent.parent / "Resources"
     ):
         return
@@ -881,7 +947,7 @@ def sync_board(ident):
         markers = {r["marker"]: r for r in rows.values() if r["marker"]}
         for t in p["tasks"]:
             previous = t.get("remote")
-            if not previous and t["archived"]:
+            if not previous and not gh.ready_to_publish(p, t):
                 continue
             if previous:
                 key = previous["item"]
@@ -1009,6 +1075,10 @@ def sync_all(ident=None):
     return entries
 
 
+def copy_source():
+    return HOME / "Library/Application Support/Trellis/boards.json" if PREVIEW else FILE
+
+
 def ui(a):
     first_run()
     op = a["op"]
@@ -1032,7 +1102,148 @@ def ui(a):
             )
         )
         return
-    if op == "link":
+    if PREVIEW:
+        ensure(
+            op not in ("connection", "sync", "link", "pause", "resolve"),
+            "Live connections are disabled in the preview.",
+        )
+    if op == "importPlan":
+        data = a["plan"]
+        with locked() as db:
+            x = project(db, dict(name=data["name"][:50] + " · Plan"))
+            target = x["id"]
+            team.import_plan(x, data, save)
+    elif op == "recover":
+        backups = {b.name: b for b in (ROOT / "backups").glob("????-??-??.json")}
+        backups["previous.json"] = ROOT / "previous.json"
+        source = get(
+            json.loads(backups[a["backup"]].read_text())["projects"], a["project"]
+        )
+        with locked() as db:
+            x = project(db, dict(name=source["name"][:45] + " · Recovered"))
+            target = x["id"]
+            for key in (
+                "tasks",
+                "cycle",
+                "plans",
+                "mode",
+                "sprints",
+                "lanes",
+                "laneOrder",
+                "scopeLog",
+            ):
+                if key in source:
+                    x[key] = source[key]
+            for task in x["tasks"]:
+                for k in (
+                    "attachments",
+                    "remote",
+                    "conflict",
+                    "conflictKeys",
+                    "started",
+                    "worktree",
+                    "sourceFolder",
+                    "snooze",
+                    "remind",
+                ):
+                    task.pop(k, None)
+    elif op == "snapshot":
+        original = json.loads(copy_source().read_text())
+        source = get(original["projects"], a["source"])
+        ensure(not source.get("hidden"), "This project has been archived.")
+        with locked() as db:
+            x = project(
+                db, dict(name=source["name"][:52] + " · Copy", color=source["color"])
+            )
+            target = x["id"]
+            x["snapshotAt"] = now()
+            for item in source["tasks"]:
+                t = {
+                    k: v
+                    for k, v in item.items()
+                    if k
+                    not in (
+                        "worktree",
+                        "sourceFolder",
+                        "attachments",
+                        "started",
+                        "remote",
+                        "conflict",
+                        "checkpoints",
+                        "revisions",
+                        "privateNote",
+                        "handoff",
+                        "remind",
+                        "snooze",
+                    )
+                }
+                meta = item.get("remote", {})
+                t.update(
+                    assignee=item.get("owners")
+                    or item.get("assignee")
+                    or (
+                        item.get("person", "")
+                        if item.get("status") != "waiting"
+                        else ""
+                    ),
+                    origin=meta.get("url", ""),
+                    number=meta.get("number"),
+                    pullInfo=meta.get("pull"),
+                )
+                if meta.get("kind") == "PullRequest":
+                    t["pr"] = meta.get("url", "")
+                x["tasks"].append(t)
+    elif op == "readBoard":
+        info = gh.resolve(a["url"])
+        config, rows = gh.fetch(info["id"], snapshot=True)
+        with locked() as db:
+            x = project(db, dict(name=config["title"][:60]))
+            target = x["id"]
+            x.update(
+                snapshotAt=now(), lanes=config["lanes"], laneOrder=list(config["lanes"])
+            )
+            for row in rows.values():
+                if row["archived"]:
+                    continue
+                t = import_row(x, row)
+                meta = t.pop("remote")
+                t.update(
+                    assignee=t.get("owners", ""),
+                    origin=meta.get("url", ""),
+                    number=meta.get("number"),
+                    pullInfo=meta.get("pull"),
+                    **row.get("planning", {}),
+                )
+                if t.get("lane", "").strip().lower() == "backlog" and not t.get(
+                    "sprint"
+                ):
+                    t["backlog"] = True
+                if meta["kind"] == "PullRequest":
+                    t["pr"] = meta.get("url", "")
+            sprints.attach(x, config, [r for r in rows.values() if not r["archived"]])
+    elif op == "iterations":
+        before = load()
+        p = get(before["projects"], a["project"])
+        ensure(
+            before["rev"] == a["rev"]
+            and p.get("mode") == "scrum"
+            and p.get("iterationSource"),
+            "Refresh this Scrum project first.",
+        )
+        fresh = gh.iterations(p["iterationSource"])
+        with locked() as db:
+            ensure(db["rev"] == a["rev"], "Project changed. Check again.")
+            sprints.compare(get(db["projects"], a["project"]), a, fresh)
+    elif op == "loadChecks":
+        t = get(get(load()["projects"], a["project"])["tasks"], a["id"])
+        links = team.lines(t.get("pr", "") + chr(10) + t.get("links", ""))
+        ensure(0 < len(links) <= 10, "Link one to ten pull requests first.")
+        results = [team.read_pr(gh, url) for url in links]
+        with locked() as db:
+            task = get(get(db["projects"], a["project"])["tasks"], a["id"])
+            ensure(t["version"] == task["version"], "Task changed. Refresh again.")
+            task.update(prData=results, checksAt=now(), version=t["version"] + 1)
+    elif op == "link":
         target = link(a)
     elif op in ("pause", "resolve"):
         git_control(a)
@@ -1056,7 +1267,7 @@ def ui(a):
             )
         with locked():
             set_hook(SETTINGS, enabled)
-    elif op != "read":
+    elif op not in ("read", "sources"):
         with locked() as db:
             if op == "project":
                 if a.get("id"):
@@ -1088,6 +1299,41 @@ def ui(a):
                     {**a, "op": "resume" if a.get("mode") == "resume" else "start"},
                     "App",
                 )
+            elif op == "sprint":
+                ensure(db["rev"] == a["rev"], "Project changed. Reopen the sprint.")
+                sprints.manage(get(db["projects"], a["project"]), a)
+            elif op == "switchCycle":
+                ensure(db["rev"] == a["rev"], "Project changed. Try again.")
+                p = get(db["projects"], a["project"])
+                p["cycle"] = p["plans"][a["name"]]
+            elif op == "cycle":
+                ensure(
+                    db["rev"] == a["rev"], "Project changed. Reopen release settings."
+                )
+                team.configure(get(db["projects"], a["project"]), a)
+            elif op == "restoreCard":
+                p = get(db["projects"], a["project"])
+                t = get(p["tasks"], a["id"])
+                ensure(not p.get("github"), "Restore into a local project first.")
+                prior = t["revisions"][int(a["index"])]
+                save(
+                    p,
+                    dict(**prior["fields"], id=t["id"], version=a["version"]),
+                    "Restore",
+                )
+            elif op == "rank":
+                p = get(db["projects"], a["project"])
+                ensure(db["rev"] == a["rev"], "Project changed. Try again.")
+                ids = a["ids"]
+                ensure(
+                    set(ids) == {t["id"] for t in p["tasks"] if not t["archived"]}
+                    and len(ids) == len(set(ids)),
+                    "Refresh the backlog.",
+                )
+                order = {key: str((i + 1) * 10) for i, key in enumerate(ids)}
+                for t in p["tasks"]:
+                    if t["id"] in order and t.get("rank") != order[t["id"]]:
+                        t.update(rank=order[t["id"]], version=t["version"] + 1)
             elif op == "batch":
                 p = get(db["projects"], a["project"])
                 for edit in a["tasks"]:
@@ -1107,7 +1353,17 @@ def ui(a):
                     )
             elif op == "save":
                 p = get(db["projects"], a["project"])
-                save(p, a["task"], "App")
+                actor = "App"
+                if a["task"].get("decision"):
+                    key = (
+                        "developer"
+                        if a["task"]["decision"] in ("verify", "released")
+                        else "owner"
+                    )
+                    actor = p.get("cycle", {}).get(key) or (
+                        "Developer" if key == "developer" else "Product owner"
+                    )
+                save(p, a["task"], actor)
             else:
                 raise ValueError("Invalid action")
     db = load()
@@ -1123,7 +1379,28 @@ def ui(a):
             p["github"]["pending"] = gh.pending(p)
             p["github"]["conflicts"] = sum(1 for t in p["tasks"] if t.get("conflict"))
     db["alerts"] = entries
-    db["hook"] = configured()
+    db["hook"] = configured() if not PREVIEW else False
+    if PREVIEW:
+        db["preview"] = True
+    db["backups"] = [
+        f.name
+        for f in [
+            ROOT / "previous.json",
+            *sorted((ROOT / "backups").glob("????-??-??.json"), reverse=True),
+        ]
+        if f.is_file()
+    ]
+    if op == "sources":
+        live = copy_source()
+        db["sources"] = (
+            [
+                dict(name=x["name"], id=x["id"])
+                for x in json.loads(live.read_text())["projects"]
+                if not x.get("hidden")
+            ]
+            if live.is_file()
+            else []
+        )
     print(json.dumps(db))
 
 
@@ -1169,6 +1446,10 @@ def main():
                 default="resume" if action == "resume" else "current",
             )
             sub.add_argument("--branch")
+    draft = commands.add_parser("draft")
+    draft.add_argument("project")
+    draft.add_argument("name", choices=("claude", "codex", "gemini"))
+    draft.add_argument("prompt")
     assist = commands.add_parser("assist")
     assist.add_argument("project")
     assist.add_argument("id")
@@ -1215,6 +1496,26 @@ def main():
     if a["op"] == "mcp":
         flow.serve(current(load())["id"], get, locked, session)
         return
+    if a["op"] == "draft":
+        p = get(load()["projects"], a["project"])
+        ensure(not p.get("hidden"), "This project is archived.")
+        prompt = base64.b64decode(a["prompt"], validate=True).decode("utf-8")
+        folder = p.get("path") or tempfile.mkdtemp(prefix="trellis-draft-")
+        os.chdir(folder)
+        tool = flow.executable(a["name"], p)
+        prompt = "Draft only. Do not edit files or run commands. " + prompt
+        if a["name"] == "claude" and p.get("path"):
+            launch_claude(p["id"], [prompt], folder)
+        else:
+            os.execv(
+                tool,
+                [
+                    tool,
+                    *(["-i"] if a["name"] == "gemini" else []),
+                    prompt,
+                ],
+            )
+        return
     if a["op"] == "assist":
         p = get(load()["projects"], a["project"])
         t = get(p["tasks"], a["id"])
@@ -1260,6 +1561,7 @@ def main():
                     if k
                     not in [
                         "history",
+                        "revisions",
                         "notes",
                         "cover",
                         "remote",

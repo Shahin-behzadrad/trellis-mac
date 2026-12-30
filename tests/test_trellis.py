@@ -46,6 +46,20 @@ class TrellisTest(unittest.TestCase):
         r = self.call("hook", *args, data={"cwd": str(p)})
         return r and r["hookSpecificOutput"]["additionalContext"]
 
+    def test_release_import_and_recovery(self):
+        before = self.ui(op="read")
+        self.assertNotIn("preview", before)
+        sources = self.ui(op="sources")
+        self.assertEqual(sources["rev"], before["rev"])
+        project = before["projects"][-1]
+        self.assertEqual(sources["sources"][-1]["id"], project["id"])
+        copy = self.ui(op="snapshot", source=project["id"])["projects"][-1]
+        self.assertNotEqual(copy["id"], project["id"])
+        self.assertFalse(copy["path"])
+        recovered = self.ui(op="recover", project=project["id"], backup="previous.json")
+        self.assertNotIn("github", recovered["projects"][-1])
+        self.assertEqual(recovered["projects"][:2], before["projects"])
+
     def test_scope_and_history(self):
         todo = self.call(
             "add", "Launch photos", "--date", "2031-02-10", "--notes", "Private detail"

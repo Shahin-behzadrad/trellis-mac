@@ -58,6 +58,14 @@ class SlowResponse(subprocess.SubprocessError):
 
 
 def api(query, **variables):
+    import sys
+
+    if (
+        (getattr(sys, "frozen", False) or os.environ.get("TRELLIS_PREVIEW") == "1")
+        and not query.lstrip().startswith("query")
+        and query not in (SET_ITERATION, CLEAR_ITERATION)
+    ):
+        raise ValueError("This preview only reads GitHub.")
     gh = next(
         (
             str(p)
@@ -148,7 +156,7 @@ QUERY = """query($id:ID!,$cursor:String){
   content{__typename
    ...on DraftIssue{id title body createdAt updatedAt assignees(first:10){nodes{login}}}
    ...on Issue{id title body createdAt updatedAt url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
-   ...on PullRequest{id title body createdAt updatedAt url number state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
+   ...on PullRequest{id title body createdAt updatedAt url number pullState:state assignees(first:10){nodes{login}} comments(first:20){COMMENTS}}
   }
  }}}}}""".replace("COMMENTS", COMMENT_FIELDS)
 
@@ -248,7 +256,7 @@ def decode(item, opts):
         updatedAt=content["updatedAt"],
         addedBy=(item.get("creator") or {}).get("login", ""),
         comments=discussion(content),
-        issueState=content.get("state"),
+        issueState=content.get("pullState", content.get("state")),
         fields={
             v["field"]["name"]: v["updatedAt"]
             for v in item.get("fieldValues", {}).get("nodes", [])
@@ -285,11 +293,31 @@ def decode(item, opts):
     )
 
 
-def fetch(ident, retries=2):
+def fetch(ident, retries=2, snapshot=False):
     first = None
     cursor = None
     rows = {}
     queries = [QUERY_DEPLOY, QUERY_PR, QUERY]
+    if snapshot:
+        extra = """priority:fieldValueByName(name:"Priority"){...on ProjectV2ItemFieldSingleSelectValue{name}}
+        target:fieldValueByName(name:"Target date"){...on ProjectV2ItemFieldDateValue{date}}
+        iteration:fieldValueByName(name:"Iteration"){...on ProjectV2ItemFieldIterationValue{title}}
+        estimate:fieldValueByName(name:"Estimate"){...on ProjectV2ItemFieldNumberValue{number}}
+        """
+        queries = [
+            q.replace("status:fieldValueByName", extra + "status:fieldValueByName")
+            .replace(
+                "nodes{...on ProjectV2FieldCommon{id name updatedAt}",
+                "nodes{"
+                + ITERATION_FIELDS
+                + " ...on ProjectV2FieldCommon{id name updatedAt}",
+            )
+            .replace(
+                "fieldValues(first:30){nodes{",
+                "fieldValues(first:100){pageInfo{hasNextPage} nodes{...on ProjectV2ItemFieldIterationValue{iterationId field{...on ProjectV2IterationField{id}}} ",
+            )
+            for q in queries
+        ]
     while True:
         while True:
             try:
@@ -305,23 +333,64 @@ def fetch(ident, retries=2):
                 "Project unavailable or missing a single-select Status field."
             )
         field = project["field"]
-        opts = options(field)
+        lanes = {}
+        if snapshot:
+            for opt in field["options"]:
+                name = opt["name"]
+                lanes[name] = status_key(name) or (
+                    "waiting" if "review" in name.lower() else "todo"
+                )
+            opts = {str(i): o["id"] for i, o in enumerate(field["options"])}
+        else:
+            opts = options(field)
         items = project["items"]
         stamp = (project.get("updatedAt"), items["totalCount"])
         if first is None:
             first = stamp
         if first != stamp:
             if retries:
-                return fetch(ident, retries - 1)
+                return fetch(ident, retries - 1, snapshot)
             raise ValueError("Board changed during pagination. Retrying shortly.")
         for item in items["nodes"]:
-            rows[item["id"]] = decode(item, opts)
+            row = decode(item, opts)
+            if snapshot:
+                name = (item.get("status") or {}).get("name", "")
+                row["status"] = lanes.get(name, "todo")
+                priority = (item.get("priority") or {}).get("name", "").lower()
+                points = (item.get("estimate") or {}).get("number")
+                values = item.get("fieldValues", {})
+                if values.get("pageInfo", {}).get("hasNextPage"):
+                    raise ValueError(
+                        "Too many fields to safely import iteration assignments."
+                    )
+                row["iterations"] = {
+                    v["field"]["id"]: v["iterationId"]
+                    for v in values.get("nodes", [])
+                    if v.get("iterationId")
+                }
+                row["planning"] = dict(
+                    lane=name,
+                    rank=str(10 * (len(rows) + 1)),
+                    priority="high"
+                    if priority in ("p0", "p1", "high", "urgent")
+                    else "low"
+                    if priority in ("p3", "low")
+                    else "normal",
+                    sprint=(item.get("iteration") or {}).get("title", ""),
+                    date=(item.get("target") or {}).get("date", ""),
+                    points=str(int(points))
+                    if points is not None
+                    and 0 <= points <= 9999
+                    and int(points) == points
+                    else "",
+                )
+            rows[item["id"]] = row
         if not items["pageInfo"]["hasNextPage"]:
             break
         cursor = items["pageInfo"]["endCursor"]
     if len(rows) != items["totalCount"]:
         if retries:
-            return fetch(ident, retries - 1)
+            return fetch(ident, retries - 1, snapshot)
         raise ValueError("Incomplete project listing. Retry before merging.")
     return dict(
         id=ident,
@@ -332,6 +401,12 @@ def fetch(ident, retries=2):
         public=project["public"],
         field=field["id"],
         options=opts,
+        lanes=lanes,
+        iterations=[
+            f
+            for f in project.get("fields", {}).get("nodes", [])
+            if f and "configuration" in f
+        ],
         # Keep GitHub's option sequence across Swift and WebKit dictionary conversions.
         statusOrder=list(opts),
         writable=project["viewerCanUpdate"],
@@ -490,15 +565,26 @@ def values(t):
     return {k: t[k] for k in KEYS}
 
 
+def ready_to_publish(p, t):
+    """Only create a shared draft once local work has reached the board."""
+    if t["archived"] or t.get("backlog"):
+        return False
+    if p.get("mode") != "scrum":
+        return True
+    return any(
+        s["state"] == "active" and s["name"] == t.get("sprint")
+        for s in p.get("sprints", [])
+    )
+
+
 def pending(p):
     for t in p["tasks"]:
         r = t.get("remote")
-        if (not r and not t["archived"]) or (
+        if (not r and ready_to_publish(p, t)) or (
             r
             and not r.get("removed")
             and (
-                r["base"] != values(t)
-                or reason_change(p, t, r.get("kind")) is not None
+                r["base"] != values(t) or reason_change(p, t, r.get("kind")) is not None
             )
         ):
             return True
@@ -646,3 +732,61 @@ def incoming(t, row, viewer):
         if prior:
             changes.append(Change("Comment removed", "CommentDeletedEvent"))
     return changes
+
+
+ITERATION_FIELDS = """...on ProjectV2IterationField{id name configuration{
+ iterations{id title startDate duration} completedIterations{id title startDate duration}}}"""
+ITERATION_QUERY = """query($id:ID!,$cursor:String,$name:String!){
+ node(id:$id){...on ProjectV2{viewerCanUpdate updatedAt
+ field(name:$name){FIELDS}
+ items(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor}
+ nodes{id isArchived iteration:fieldValueByName(name:$name){
+ ...on ProjectV2ItemFieldIterationValue{iterationId}}}}}}}""".replace(
+    "FIELDS", ITERATION_FIELDS
+)
+SET_ITERATION = """mutation($project:ID!,$item:ID!,$field:ID!,$value:String!){
+ updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{iterationId:$value}}){projectV2Item{id}}}"""
+CLEAR_ITERATION = """mutation($project:ID!,$item:ID!,$field:ID!){
+ clearProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field}){projectV2Item{id}}}"""
+
+
+def iterations(source):
+    cursor = None
+    seen = set()
+    values = {}
+    stamp = None
+    while True:
+        project = api(
+            ITERATION_QUERY, id=source["project"], name=source["label"], cursor=cursor
+        )["node"]
+        if not project or (project.get("field") or {}).get("id") != source["field"]:
+            raise ValueError(
+                "Iteration field unavailable or changed. Import a fresh copy."
+            )
+        page = project["items"]
+        if stamp and stamp != project["updatedAt"]:
+            raise ValueError("GitHub changed during the check. Try again.")
+        stamp = project["updatedAt"]
+        for item in page["nodes"]:
+            seen.add(item["id"])
+            if not item["isArchived"]:
+                value = item["iteration"]
+                values[item["id"]] = value["iterationId"] if value else ""
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"]["endCursor"]
+    if len(seen) != page["totalCount"]:
+        raise ValueError("Incomplete iteration list. Try again.")
+    return project["field"], values, project["viewerCanUpdate"]
+
+
+def set_iteration(source, item, value):
+    params = dict(project=source["project"], field=source["field"], item=item)
+    if value:
+        response = api(SET_ITERATION, value=value, **params)[
+            "updateProjectV2ItemFieldValue"
+        ]
+    else:
+        response = api(CLEAR_ITERATION, **params)["clearProjectV2ItemFieldValue"]
+    if not response or (response.get("projectV2Item") or {}).get("id") != item:
+        raise ValueError("GitHub did not confirm the change. Check iterations again.")

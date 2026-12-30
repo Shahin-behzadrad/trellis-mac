@@ -33,7 +33,7 @@ const dayAfter = (n = 1) => {
 const relativeDate = (s) =>
   !s ? "" : s === today() ? "Today" : s === dayAfter() ? "Tomorrow" : fmt(s);
 const keyFor = (x, t) => x.id + "/" + t.id;
-const pull = (t) => t.remote?.pull;
+const pull = (t) => t.remote?.pull || t.prData?.[0] || t.pullInfo;
 const openPR = (t) =>
   t.remote?.kind === "PullRequest" && t.remote.issueState === "OPEN";
 const reviewMe = (x, t) =>
@@ -41,15 +41,15 @@ const reviewMe = (x, t) =>
   !!x.github?.viewer &&
   pull(t)?.reviewers.includes(x.github.viewer);
 const failed = (t) =>
-  openPR(t) && ["FAILURE", "ERROR"].includes(pull(t)?.checks);
+  /failed/i.test(t.checkState||"") || [pull(t),...(t.prData||[])].some(r=>["FAILURE","ERROR"].includes(r?.checks));
 const ready = (x, t) =>
-  t.depends && x.tasks.some((z) => z.id === t.depends && z.status === "done");
+  prerequisites(t).length && prerequisites(t).every(id=>x.tasks.some(z=>z.id===id&&z.status==="done"));
 const followUp = (x, t) =>
   ["waiting", "blocked"].includes(t.status) || t.remind || ready(x, t);
 const due = (t) =>
   (t.date && t.date <= today()) ||
   (t.remind && t.remind <= localTime(new Date()));
-const urgent = (x, t) => reviewMe(x, t) || failed(t) || ready(x, t);
+const urgent = (x, t) => reviewMe(x, t) || failed(t) || ready(x, t) || ["verify","changes"].includes(t.review);
 const hasNews = (x, t) => x.activity?.some((e) => e.unread && e.task === t.id);
 function localTime(d) {
   return (
@@ -69,7 +69,7 @@ function allRows(includeDemo = false) {
 }
 let personalOnly = stored("personalOnly", false);
 function queues() {
-  const all = allRows().filter(
+  const all = allRows().filter(({x,t})=>onBoard(x,t)).filter(
       ({ x, t }) =>
         !personalOnly ||
         !x.github ||
@@ -80,7 +80,7 @@ function queues() {
     ),
     open = all.filter(({ t }) => t.status !== "done");
   const inbox = all.filter(
-    ({ x, t }) => (x.inbox && t.status !== "done") || hasNews(x, t),
+    ({ x, t }) => (x.inbox && t.status !== "done") || hasNews(x, t) || (t.status!=="done" && (urgent(x,t) || due(t) || t.status==="blocked")),
   );
   const focus = open.filter(({ t }) => t.pinned);
   const follow = open
@@ -317,7 +317,7 @@ function workspacePage() {
       "Toggle assigned to me, reviews, pins and local tasks",
     ) +
     button("standup", "note", "Standup", "glassButton") +
-    button("zen", "focus", "Focus mode", "glassButton");
+    button("zen", "focus", "Focus mode", "glassButton")+small("banner","image","Toggle landscape");
   const header = `<div class="dayhero"><div><div class="dayline">${icon(hubs[hub][1])}${date}</div><h1>${title}</h1>
     <div class="dayline">${hub === "today" ? rows.today.length + " on your list · " + n + " completed today" : rows[hub].length + " tasks across projects"}</div></div><div class="heroactions">${actions}</div></div>`;
   let content = "";
@@ -326,6 +326,7 @@ function workspacePage() {
       doing = [],
       later = [];
     rows.today.forEach((r) => {
+      if (r.t.pinned) return;
       if (due(r.t) || urgent(r.x, r.t)) attention.push(r);
       else if (r.t.status === "progress") doing.push(r);
       else if (!r.t.pinned) later.push(r);
@@ -346,14 +347,14 @@ function workspacePage() {
       ${group("Priority & updates", later)}
       ${!attention.length && !doing.length && !later.length ? group("Up next", next.slice(0, 5), false, "No urgent work. Capture a task or pin one to My Focus.") : ""}
       </div><div>
-      ${group("My Focus", rows.focus.slice(0, 3), true, "Use the pin on a task to keep it here.")}
+      ${group("My Focus", rows.focus, true, "Use the pin on a task to keep it here.")}
       ${rows.focus.length > 3 ? button("hub/focus", "", "View all focus tasks", "subtle") : ""}
       ${latestUpdates(rows.all)}
-      ${group("Follow up", rows.follow.slice(0, 4), true, "No open follow-ups.")}
+      ${group("Follow up", rows.follow.filter(r=>!rows.today.includes(r)).slice(0, 4), true, "No open follow-ups.")}
       ${rows.follow.length > 4 ? button("hub/follow", "", "View all follow-ups", "subtle") : ""}
       </div></div>`;
   } else {
-    content = group(
+    content = hub==="inbox"?actionInbox(rows.inbox):group(
       {
         focus: "Pinned tasks",
         inbox: "Private captures & unread tasks",
@@ -455,7 +456,7 @@ function searchMatch(x, t, text) {
     t.handoff,
     t.checklist,
     t.date,
-    t.remote?.number,
+    t.remote?.number,t.number,t.epic,t.release,t.sprint,t.assignee,t.criteria,t.evidence,t.reviewer,t.build,t.lane,
     states[t.status],
     ...(t.attachments || []).map((a) => a.name),
   ]
@@ -475,6 +476,7 @@ function searchMatch(x, t, text) {
             (value === "pinned" && t.pinned) ||
             (value === "unread" && hasNews(x, t))
           );
+        case "release": case "sprint": case "epic": case "review": return String(t[key]||"").toLowerCase().includes(value);
         case "project":
           return x.name.toLowerCase().includes(value);
         case "priority":
@@ -487,10 +489,10 @@ function searchMatch(x, t, text) {
               : value === t.date;
         case "has":
           return value === "pr"
-            ? t.pr || t.remote?.kind === "PullRequest"
+            ? t.pr || t.links || t.remote?.kind === "PullRequest"
             : value === "files" && t.attachments?.length;
         case "assigned":
-          return (t.owners || t.person || "")
+          return (t.assignee || t.owners || t.person || "")
             .toLowerCase()
             .split(", ")
             .includes(
@@ -559,7 +561,8 @@ function commands() {
   if (p) {
     action("plus", "New task in " + p.name, () => taskForm());
     action("folder", "Project settings · " + p.name, () => projectForm(p));
-    action("claude", "Claude Code settings", connection);
+    if(!db.preview)action("claude", "Claude Code settings", connection);
+    for (const name of ["Delivery","Backlog"])action(name.toLowerCase(),name,()=>{reset();view=name.toLowerCase();render()});
   }
   for (const x of activeBoards())
     if (x.name.toLowerCase().includes(lower))
@@ -782,11 +785,11 @@ function workForm(x, t) {
           '<p id="handoffHint" hidden>The assistant receives the task title, description, checklist, handoff and development links. Private notes are excluded.</p>'
         : "<p>Link your repository in Project settings to open an editor, branch or AI assistant.</p>") +
       "<p>" +
-      (!x.github || x.github.options.progress
+      (t.status==="todo" && mode!=="resume" && (!x.github || x.github.options.progress)
         ? "Moves this task to In progress" +
           (x.github ? " on GitHub" : "") +
           "."
-        : "This GitHub project has no In progress column. Status will stay unchanged.") +
+        : "Opening this workspace keeps the current status.") +
       "</p>",
     (!x.path ? button("configure/" + x.id, "folder", "Link folder") : "") +
       '<div class="grow"></div>' +

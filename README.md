@@ -22,7 +22,7 @@ This builds and locally signs the app, installs it in `~/Applications`, and open
 
 ### Update Trellis
 
-Trellis 1.5.3 and later check for releases at launch and about every 30 seconds while running. After connection failures, checks back off and resume automatically. This works with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
+Trellis 2.0.3 checks for releases at launch and about once a day while running. Versions 1.5.3 through 1.6.4 checked about every 30 seconds. After connection failures, checks back off and resume automatically. This works with local boards and sends no board data or GitHub credentials. When a newer stable Apple silicon build is available, click **Update** near the bottom of the sidebar (in the header if collapsed). Trellis downloads the app, checks the archive against the SHA-256 digest published by GitHub, verifies the bundle ID, version and local code signature, and restarts. The updater trusts this repository’s releases. The ad hoc signature does not establish a developer identity.
 
 Choose **Trellis → Check for Updates…** to check immediately. Starting with 1.6.2, when a new version is available, choose **Update** in the dialog to install it and restart Trellis. Choose **Cancel** to keep working. The **Update** button stays available in the sidebar.
 
@@ -31,6 +31,17 @@ In 1.5.5 and later, you can also click the **Trellis** logo and version below **
 Versions 1.5.0 and 1.5.1 check every four hours. Quit and reopen Trellis to check immediately from either version.
 
 The app folder must be writable. To update older builds or rebuild from source, quit Trellis, run `git pull --ff-only` and rerun `./install.sh`.
+
+## Planning and delivery in 2.0.3
+
+Existing boards open in Kanban. Use the workflow button beside the project name to choose **Scrum** or **Personal** in Project settings.
+
+- **Kanban** keeps work added from Backlog off the board until you select **Add to board**. Change **Placement** in the task editor to move work back to the backlog. Existing cards stay on the board.
+- **Scrum** keeps unscheduled work in Backlog. Create a sprint under **Sprints**, assign tasks, then start the sprint to see its work on the board. When completing a sprint, choose the backlog or a planned sprint for unfinished work. List and Roadmap cover the whole project.
+- **Delivery** brings together the developer and product owner views. Track acceptance criteria, verification requests, feedback, build numbers and release decisions. Use **Brief** to export a local team plan. Review the content before sharing.
+- **Personal** gives a local project a simpler board. **Preferences** controls appearance, spacing, covers and the Today landscape.
+- **Import a copy** creates a separate project from a local board, a plan file or a GitHub Project URL. For an imported board with an Iteration field, use **Sprints → Check iterations** to pull assignments and review differences. Confirm each update to GitHub separately. New local tasks and sprint definitions stay on the Mac.
+- On **live GitHub connections**, Trellis keeps new backlog and future sprint tasks on this Mac until they reach the board. Moving an already shared task back to Backlog hides it on the Trellis board while it continues to sync on GitHub. Sprint planning and build reviews are local. GitHub views are independent of Trellis.
 
 ## Developer workspace in 1.6.1
 
@@ -126,7 +137,7 @@ To add the native desktop widget, Control-click the wallpaper, choose **Edit Wid
 | Data | Behavior |
 | --- | --- |
 | Title, description, assignees, project status, archive state | Two-way. Editing shared text and assignees also edits the underlying issue, pull request or draft. |
-| New cards | New Trellis cards become shared project drafts. Draft descriptions include a hidden ID for retry recovery. New GitHub items appear locally. |
+| New cards | New Trellis cards become shared project drafts once they reach the Kanban board or active sprint. Draft descriptions include a hidden ID for retry recovery. New GitHub items appear locally. |
 | Project membership | Items removed on GitHub remain as archived, read-only local copies. Archive to hide a card on both boards. Restore it from either side. Items archived on GitHub before you connected are not imported. |
 | Status | Uses the project's single-select Status field. Include Todo and any of In progress, Waiting, On staging, Done and Blocked. Unknown or duplicate mappings stop sync. Unset statuses display under To do. A move changes the project field. GitHub automations may take further actions. |
 | Area | Imported as the local tag. |
@@ -186,11 +197,15 @@ Replace `TASK_ID` with the returned ID and `ATTACHMENT_ID` with a file ID from `
 
 ## Development
 
-The Swift host in `main.swift`, `Workspace.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. `workflow.py` handles local planning, Git workspaces, assistant handoffs and MCP. The sync transport is in `github_sync.py` and event attribution is in `activity.py`. Native alerts are in `Notifications.swift`. The updater in `Updater.swift` expects a stable GitHub release tagged `vX.Y.Z` with a `Trellis-X.Y.Z-arm64.zip` asset containing `Trellis.app` at its root. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
+The Swift host in `main.swift`, `Workspace.swift` and `Attachments.swift` embeds two WKWebViews serving bundled HTML, CSS and JavaScript. The Python standard-library tool `trellis` implements persistence, validation, the CLI and the hook. `workflow.py` handles local planning, Git workspaces, assistant handoffs and MCP. Planning and review logic lives in `team.py` and `sprints.py`. The sync transport is in `github_sync.py` and event attribution is in `activity.py`. Native alerts are in `Notifications.swift`. The updater in `Updater.swift` expects a stable GitHub release tagged `vX.Y.Z` with a `Trellis-X.Y.Z-arm64.zip` asset containing `Trellis.app` at its root. The desktop extension lives in `Widget/` and shares the board store using a scoped sandbox exception. The sample data lives in `example.json`. All artwork is bundled. The packaged Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) with [third-party notices](ui/vendor/NOTICES.txt).
 
 ```sh
 /usr/bin/python3 tests/test_trellis.py
 /usr/bin/python3 tests/test_workflow.py
+/usr/bin/python3 tests/test_team.py
+/usr/bin/python3 tests/test_sprints.py
+xcrun swift tests/Delivery.swift
+QA_PREVIEW=0 xcrun swift tests/Delivery.swift
 xcrun swift tests/Workspace.swift
 /usr/bin/python3 tests/test_github.py
 ./tests/widget.sh

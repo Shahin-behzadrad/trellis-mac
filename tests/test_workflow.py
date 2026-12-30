@@ -64,6 +64,17 @@ class WorkspaceTest(unittest.TestCase):
             "Start",
         )
 
+    def test_resume_blocked(self):
+        self.init()
+        self.cli("start", self.t)
+        self.cli(
+            "update", self.t, "--status", "blocked", "--reason", "Waiting for access"
+        )
+        item = self.cli("resume", self.t)
+        self.assertEqual(
+            (item["status"], item["reason"]), ("blocked", "Waiting for access")
+        )
+
     def test_worktree(self):
         self.init()
         (self.repo / "untracked").write_text("keep this")

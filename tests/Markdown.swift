@@ -58,6 +58,15 @@ final class MarkdownCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandle
       checkMode("write");
       check(!document.querySelector("#discussion"),"No thread on a new GitHub draft");
       modal.close();
+      view="backlog";
+      taskForm();
+      const placement=document.querySelector('[name=placement]');
+      check(placement.value==="backlog" && document.querySelector(".shared").textContent.includes("Local task"), "Backlog default and disclosure");
+      placement.value="board";
+      placement.dispatchEvent(new Event("change",{bubbles:true}));
+      check(document.querySelector(".shared").textContent.includes("Shared with project members"), "Board disclosure");
+      modal.close();
+      view="board";
       task.notes = " ";
       task.remote = {kind:"Issue",number:1,comments:[]};
       taskForm("test");

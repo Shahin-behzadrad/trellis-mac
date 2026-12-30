@@ -42,6 +42,19 @@ import Foundation
     precondition(sampleOwners.owner == "avery + alex")
     sampleOwners.owners = ""
     precondition(sampleOwners.owner == "Unassigned")
+    var idea = sample
+    idea.backlog = true
+    let kanban = Project(id: "k", name: "Kanban", hidden: false, demo: false, tasks: [idea, waiting])
+    precondition(kanban.visible.count == 1 && kanban.visible.first?.id == waiting.id)
+    var scrum = project
+    scrum.mode = "scrum"
+    precondition(scrum.visible.isEmpty && scrum.open.isEmpty && scrum.done == 0)
+    scrum.sprints = [Project.Sprint(name: "Next", state: "active")]
+    precondition(scrum.visible.isEmpty)
+    var planned = sample
+    planned.sprint = "Next"
+    let list = Project(id: "s", name: "Scrum", hidden: false, demo: false, mode: "scrum", sprints: scrum.sprints, tasks: [planned, waiting])
+    precondition(list.visible.count == 1 && list.open.first?.id == planned.id)
     print("Widget store, project selection, filters and assignee checks passed")
   }
 }

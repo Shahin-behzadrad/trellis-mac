@@ -7,6 +7,9 @@ import WidgetKit
 struct TaskRow: Decodable, Identifiable {
   let id, title, status, reason, person: String
   var owners: String? = nil
+  var backlog: Bool? = nil
+  var sprint: String? = nil
+  var review: String? = nil
   var pinned: Bool? = nil
   var remind: String? = nil
   var owner: String {
@@ -60,9 +63,17 @@ struct Project: Decodable {
   func next(_ t: TaskRow) -> (String, String) {
     statuses.contains(t.next.0) ? t.next : ("done", "Done")
   }
+  struct Sprint: Decodable { let name, state: String }
+  var mode: String? = nil
+  var sprints: [Sprint]? = nil
   let tasks: [TaskRow]
-  var open: [TaskRow] { tasks.filter { !$0.archived && $0.status != "done" } }
-  var done: Int { tasks.filter { !$0.archived && $0.status == "done" }.count }
+  var visible: [TaskRow] {
+    guard mode == "scrum" else { return mode == "personal" ? tasks : tasks.filter { $0.backlog != true } }
+    guard let active = sprints?.first(where: { $0.state == "active" }) else { return [] }
+    return tasks.filter { $0.sprint == active.name }
+  }
+  var open: [TaskRow] { visible.filter { !$0.archived && $0.status != "done" } }
+  var done: Int { visible.filter { !$0.archived && $0.status == "done" }.count }
 }
 struct Snapshot: Decodable { let projects: [Project] }
 struct Entry: TimelineEntry {
@@ -137,7 +148,13 @@ enum Store {
     var row = tasks[ti]
     let decoded = try JSONDecoder().decode(
       TaskRow.self, from: JSONSerialization.data(withJSONObject: row))
-    guard !decoded.archived, decoded.version == version else { return }
+    guard !decoded.archived, decoded.version == version, decoded.review == nil else { return }
+    if decoded.backlog == true && all[pi]["mode"] as? String != "personal" { return }
+    if all[pi]["mode"] as? String == "scrum" {
+      guard let sprints = all[pi]["sprints"] as? [Object],
+        let active = sprints.first(where: { $0["state"] as? String == "active" }),
+        let name = active["name"] as? String, decoded.sprint == name else { return }
+    }
     let stamp = ISO8601DateFormatter().string(from: Date())
     let github = all[pi]["github"] as? Object
     let options = github?["options"] as? [String: String]
@@ -178,6 +195,7 @@ enum Store {
         }
       }
     }
+    row.removeValue(forKey: "lane")
     row["status"] = status
     row["version"] = version + 1
     row["updated"] = stamp
@@ -300,7 +318,7 @@ struct BoardWidget: View {
       let total =
         projects
         ? (x?.open.count ?? 0)
-        : (key.isEmpty ? p.open.count : p.tasks.filter { !$0.archived && $0.status == key }.count)
+        : (key.isEmpty ? p.open.count : p.visible.filter { !$0.archived && $0.status == key }.count)
       Button(intent: TrellisAction(projects ? "pick" : "filter", key.isEmpty ? "open" : key)) {
         HStack(spacing: 8) {
           Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(
@@ -324,7 +342,7 @@ struct BoardWidget: View {
       ? p.open.sorted {
         (Store.filters.firstIndex(of: $0.status) ?? 6)
           < (Store.filters.firstIndex(of: $1.status) ?? 6)
-      } : p.tasks.filter { !$0.archived && $0.status == key }
+      } : p.visible.filter { !$0.archived && $0.status == key }
     let count = large ? 5 : 2
     let pages = max(1, (filtered.count + count - 1) / count)
     let page = min(entry.page, pages - 1)
@@ -381,11 +399,15 @@ struct BoardWidget: View {
             }.font(.system(size: 11, weight: .medium))
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        Button(intent: TrellisAction("move", p.id, row: row)) {
-          Text(p.next(row).1).font(.system(size: 11, weight: .semibold)).padding(.horizontal, 9)
-            .padding(.vertical, 6).background(accent.opacity(0.13), in: Capsule()).foregroundStyle(
-              accent)
-        }.buttonStyle(.plain)
+        if row.review != nil {
+          Link("Review", destination: link(p, row.id)).foregroundStyle(accent)
+        } else {
+          Button(intent: TrellisAction("move", p.id, row: row)) {
+            Text(p.next(row).1).font(.system(size: 11, weight: .semibold)).padding(.horizontal, 9)
+              .padding(.vertical, 6).background(accent.opacity(0.13), in: Capsule()).foregroundStyle(
+                accent)
+          }.buttonStyle(.plain)
+        }
       }.frame(height: large ? 38 : 32)
     }
   }

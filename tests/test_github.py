@@ -217,6 +217,27 @@ class Integration(unittest.TestCase):
         self.assertEqual(result["notes"], "Local")
         self.assertFalse(self.calls)
 
+    def test_choose_text_keeps_remote_status(self):
+        t = self.sync()
+        self.save(id=t["id"], notes="My edit")
+        self.r["item"].update(notes="Their edit", status="progress")
+        t = self.sync()
+        self.assertEqual(t["conflictKeys"], ["notes"])
+        self.m["git_control"](
+            dict(
+                op="resolve",
+                project=self.pid,
+                task=t["id"],
+                version=t["version"],
+                remote=t["conflict"],
+                choices={"notes": "local"},
+            )
+        )
+        result = self.sync()
+        self.assertEqual(result["status"], "progress")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.bodies(), ["My edit"])
+
     def test_conflict_and_resolution(self):
         t = self.sync()
         self.save(id=t["id"], notes="local")
@@ -327,7 +348,9 @@ class Integration(unittest.TestCase):
         self.share("off")
         self.assertTrue(self.gh.pending(self.read()))
         self.sync()
-        self.assertEqual(self.bodies()[-1], "Remote\n\n<!-- trellis-card:0123456789 -->")
+        self.assertEqual(
+            self.bodies()[-1], "Remote\n\n<!-- trellis-card:0123456789 -->"
+        )
         self.assertFalse(self.gh.pending(self.read()))
 
     def test_another_persons_shared_reason_is_left_alone(self):
@@ -348,6 +371,57 @@ class Integration(unittest.TestCase):
         self.assertFalse(self.gh.pending(self.read()))
         self.sync()
         self.assertEqual(self.calls, [])
+
+    def test_backlog_waits_for_board_before_creating_draft(self):
+        self.save(title="Plan", backlog=True)
+        self.sync()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.gh.pending(self.read()))
+        task = next(t for t in self.read()["tasks"] if t["title"] == "Plan")
+        self.save(id=task["id"], notes="Still planning")
+        self.sync()
+        self.assertFalse(self.calls)
+        self.save(id=task["id"], backlog=False)
+        self.assertTrue(self.gh.pending(self.read()))
+        self.sync()
+        self.sync()
+        self.assertEqual(
+            len([q for q, _ in self.calls if "addProjectV2DraftIssue" in q]), 1
+        )
+
+    def test_shared_item_stays_linked_when_returned_to_backlog(self):
+        task = self.sync()
+        self.save(id=task["id"], backlog=True)
+        self.r["item"]["title"] = "New name"
+        self.sync()
+        t = self.read()["tasks"][0]
+        self.assertEqual(
+            (t["title"], t["backlog"], t["remote"]["item"]), ("New name", True, "item")
+        )
+        self.assertFalse(self.calls)
+
+    def test_planned_sprint_waits_until_active(self):
+        with self.m["locked"]() as db:
+            p = self.m["get"](db["projects"], self.pid)
+            p.update(mode="scrum", sprints=[dict(name="Next", state="planned", id="s")])
+        self.save(title="Unscheduled")
+        self.save(title="Future", sprint="Next")
+        self.sync()
+        self.assertFalse(self.calls)
+        self.assertFalse(self.gh.pending(self.read()))
+        with self.m["locked"]() as db:
+            self.m["sprints"].manage(
+                self.m["get"](db["projects"], self.pid), dict(action="start", id="s")
+            )
+        self.sync()
+        self.assertEqual(
+            len([q for q, _ in self.calls if "addProjectV2DraftIssue" in q]), 1
+        )
+        self.assertFalse(
+            next(t for t in self.read()["tasks"] if t["title"] == "Unscheduled").get(
+                "remote"
+            )
+        )
 
     def test_new_draft_shares_its_reason(self):
         self.share("on")
@@ -433,9 +507,11 @@ class Integration(unittest.TestCase):
             ("query{viewer{login}}", [slow, slow], 2),
             ("mutation{x}", [slow, reply], 1),
         ]:
-            with self.subTest(query=query, calls=calls), patch.object(
-                self.gh.Path, "is_file", return_value=True
-            ), patch.object(self.gh.subprocess, "run", side_effect=replies) as run:
+            with (
+                self.subTest(query=query, calls=calls),
+                patch.object(self.gh.Path, "is_file", return_value=True),
+                patch.object(self.gh.subprocess, "run", side_effect=replies) as run,
+            ):
                 if calls == 2 and reply in replies:
                     self.assertEqual(self.request(query), {"ok": 1})
                 else:

@@ -1,0 +1,889 @@
+:root {
+  --surface: #dce5ff09;
+  --wash: #dce5ff12;
+  --active: #acacff26;
+  --good: #7de4c8;
+  --warn: #ffd28b;
+  --bad: #ffa1ae;
+}
+.previewMark,
+.localNote {
+  font-weight: 500;
+  letter-spacing: 0;
+  font-size: 11px;
+  color: var(--accent);
+}
+.previewMark {
+  border-radius: 8px;
+  padding: 4px 7px;
+  background: var(--active);
+  margin-left: auto;
+}
+.localNote {
+  padding: 10px 12px 4px;
+  color: var(--dim);
+}
+.roleSwitch,
+.teamControls,
+.workActions,
+.itemHeader,
+.teamTop,
+.itemMeta,
+.cycleStats,
+.teamTabs,
+.queueTitle,
+.qHead,
+.workRow,
+.criterion,
+.roleSwitch button,
+.teamProgress,
+.releaseDate,
+.itemMeta span,
+.handover b,
+.devInfo span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.roleSwitch {
+  background: #0b0c1a32;
+  box-shadow: var(--edge);
+  gap: 2px;
+  border-radius: 13px;
+  padding: 4px;
+}
+.roleSwitch button {
+  color: var(--sub);
+  font-weight: 530;
+  font-size: 13px;
+  border-radius: 10px;
+  white-space: nowrap;
+  justify-content: center;
+}
+.roleSwitch .chosen {
+  background: var(--active);
+  color: var(--text);
+  box-shadow:
+    var(--edge),
+    0 2px 6px #03061a13;
+}
+.teamShell {
+  height: 100%;
+  padding: 14px var(--pad) 24px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.teamTop,
+.itemHeader,
+.qHead,
+.queueTitle {
+  justify-content: space-between;
+}
+.teamTop {
+  gap: 16px;
+}
+.teamTop h2,
+.inspector h2 {
+  font-size: 23px;
+  letter-spacing: -0.7px;
+  line-height: 1.26;
+}
+.teamTop p,
+.inspector p,
+.teamEmpty,
+.itemPath,
+.cycleStats,
+.itemMeta,
+.teamScope,
+.teamForm p {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.teamTop p {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 5px;
+}
+.releaseDate,
+.queueTitle span,
+.qHead span,
+.criterion,
+.inspector small {
+  font-size: 12px;
+  color: var(--sub);
+}
+.releaseDate {
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--wash);
+  white-space: nowrap;
+}
+.teamControls {
+  flex: none;
+}
+.teamControls button,
+.workActions button {
+  min-height: 33px;
+  justify-content: center;
+  font-size: 13px;
+}
+.cycleStats {
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 8px 0 14px;
+  font-size: 12px;
+}
+.cycleStats button {
+  margin-left: auto;
+}
+.teamProgress {
+  background: var(--wash);
+  overflow: hidden;
+  width: 104px;
+  height: 5px;
+  border-radius: 20px;
+}
+.teamProgress i {
+  height: 100%;
+  background: var(--good);
+  border-radius: 20px;
+}
+.cycleStats b {
+  font-weight: 560;
+}
+.warm {
+  color: var(--warn);
+}
+.hot {
+  color: var(--bad);
+}
+.teamSplit {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(255px, 33%) minmax(0, 1fr);
+  background: var(--surface);
+  box-shadow: var(--edge);
+  border-radius: 20px;
+  overflow: hidden;
+}
+.teamSide,
+.inspector {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.teamSide {
+  padding: 12px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+.queueTitle,
+.qHead {
+  padding: 8px 10px;
+  font-weight: 600;
+}
+.qHead {
+  font-size: 12px;
+  font-weight: 540;
+  margin-top: 10px;
+  color: var(--dim);
+}
+.queueTitle {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  font-size: 14px;
+}
+.scopeCycle {
+  padding: 0;
+  max-width: 90%;
+  overflow-wrap: anywhere;
+}
+.workRow {
+  border-radius: 12px;
+  gap: 1px;
+}
+.workRow.current {
+  background: var(--active);
+  box-shadow: var(--edge);
+}
+.pickTask {
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  align-items: start;
+  padding: 13px 10px;
+  gap: 10px;
+  border-radius: 12px;
+}
+.pickTask > span {
+  min-width: 0;
+  flex: 1;
+}
+.pickTask strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--text);
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+.pickTask svg:first-child,
+.handover b svg {
+  color: var(--s, var(--accent));
+  flex: none;
+  margin-top: 1px;
+}
+.pickTask > svg:last-child {
+  color: var(--bad);
+}
+.pickTask small,
+.timelineEvent small,
+.handover small {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.rankMoves .square {
+  width: 23px;
+  height: 23px;
+  color: var(--sub);
+}
+.inspector {
+  padding: 20px clamp(18px, 3cqw, 42px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.inspector > * {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inspector h2 {
+  font-size: clamp(21px, 2.7cqw, 29px);
+}
+.itemMeta {
+  column-gap: 17px;
+  font-size: 13px;
+  flex-wrap: wrap;
+  margin-top: -3px;
+}
+.itemMeta span {
+  gap: 5px;
+}
+.itemMeta i {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: #4f2e54;
+  background: #f4bad7;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  border-radius: 50%;
+}
+.teamTabs {
+  border-bottom: 1px solid var(--line);
+  gap: 16px;
+}
+.teamTabs button {
+  padding: 6px 0 11px;
+  background: none;
+  border-radius: 0;
+  font-weight: 540;
+  font-size: 13px;
+  color: var(--sub);
+  border-bottom: 2px solid transparent;
+}
+.teamTabs .on {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.handover {
+  border-radius: 14px;
+  padding: 15px 18px;
+  background: linear-gradient(115deg, var(--wash), var(--surface));
+  box-shadow: var(--edge);
+}
+.handover b {
+  font-weight: 580;
+  font-size: 14px;
+}
+.handover p {
+  margin: 8px 0 4px;
+  white-space: pre-line;
+}
+.inspector h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+.inspector small {
+  font-weight: 400;
+}
+.criterion {
+  text-align: left;
+  gap: 10px;
+  margin: -6px 0;
+  padding: 5px 0;
+  line-height: 1.5;
+  font-size: 14px;
+  color: var(--text);
+}
+.criterion svg {
+  flex: none;
+  color: var(--dim);
+}
+.criterion[aria-pressed="true"] svg {
+  color: var(--good);
+}
+.workActions {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-top: 17px;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.workActions button:first-child:not(.primary) {
+  margin-right: auto;
+}
+.teamScope,
+.devInfo {
+  font-size: 12px;
+  color: var(--dim);
+}
+.devInfo:empty {
+  display: none;
+}
+.devInfo div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.timelineEvent {
+  border-left: 2px solid var(--line);
+  padding: 4px 12px;
+}
+.timelineEvent p {
+  white-space: pre-line;
+}
+.teamNotes {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.teamEmpty {
+  padding: 20px;
+}
+.softLink {
+  color: var(--accent);
+  font-size: 13px;
+  padding: 6px 7px;
+  max-width: 100%;
+  text-align: left;
+}
+.teamFields {
+  background: var(--surface);
+  padding: 13px;
+  border-radius: 11px;
+  box-shadow: var(--edge);
+}
+.teamFields summary {
+  font-weight: 540;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+}
+.teamFields .plan {
+  margin-top: 16px;
+}
+.body .tick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.body .tick input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.deps {
+  max-height: 160px;
+  overflow: auto;
+}
+.sampleMountains {
+  border-radius: 14px;
+  height: 147px;
+  background: center 50% / cover url(alpine.jpg);
+}
+.sampleTrip {
+  display: grid;
+  gap: 15px;
+}
+.sampleTrip button {
+  justify-self: start;
+}
+#priorText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hideCovers .card > img {
+  display: none;
+}
+.shortBanner .dayhero {
+  min-height: 0;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+.shortBanner .dayhero:before {
+  display: none;
+}
+.compact .pickTask,
+.compact .workspaceNav button,
+.compact .project,
+.compact .agendaTitle {
+  padding-block: 6px;
+}
+.compact .card .pad {
+  padding: 9px;
+}
+.compact .card p {
+  display: none;
+}
+.compact .inspector {
+  gap: 11px;
+}
+.compact .heading {
+  padding-block: 6px 12px;
+}
+aside {
+  overflow-y: auto;
+}
+nav {
+  flex-shrink: 1;
+}
+.tools {
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.tools .tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (max-width: 1050px) {
+  .tools .tab svg {
+    display: none;
+  }
+  .roleSwitch button {
+    font-size: 12px;
+  }
+  .tools .tab {
+    padding: 8px;
+  }
+  .teamShell {
+    padding-top: 9px;
+  }
+  .roleSwitch button svg {
+    display: none;
+  }
+}
+@media (max-height: 770px) {
+  header {
+    height: 56px;
+  }
+  .heading {
+    padding-block: 7px 13px;
+  }
+  .teamShell {
+    padding-block: 5px 12px;
+  }
+  .teamTop p {
+    display: none;
+  }
+  .cycleStats {
+    margin: 4px 0 7px;
+  }
+  .inspector {
+    gap: 11px;
+    padding-block: 12px;
+  }
+  .teamTop h2 {
+    font-size: 18px;
+  }
+}
+@container (max-width:745px) {
+  .teamSplit {
+    grid-template-columns: minmax(178px, 34%) minmax(0, 1fr);
+  }
+  .teamSide {
+    padding: 7px;
+  }
+  .teamTop p {
+    display: none;
+  }
+  .inspector {
+    padding: 13px;
+    gap: 11px;
+  }
+  .cycleStats {
+    gap: 8px;
+  }
+  .teamProgress {
+    display: none;
+  }
+  .teamTabs {
+    gap: 11px;
+  }
+  .handover {
+    padding: 12px;
+  }
+  .itemHeader .secondary svg {
+    display: none;
+  }
+  .workActions {
+    gap: 4px;
+  }
+  .workActions button {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .teamControls button {
+    padding-inline: 9px;
+  }
+  .pickTask {
+    gap: 6px;
+    padding: 10px 8px;
+  }
+  .pickTask strong {
+    font-size: 13px;
+  }
+}
+:root[data-theme="system"] {
+  color-scheme: light dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="light"],
+:root[data-theme="system"] {
+  --text: light-dark(#19203a, #fafaff);
+  --sub: light-dark(#535d78, #c0c3d6);
+  --dim: light-dark(#58637e, #a2a9bf);
+  --line: light-dark(#2135521c, #e4edff1a);
+  --accent: light-dark(#5843b8, #c6caff);
+  --surface: light-dark(#ffffffac, #dce5ff09);
+  --wash: light-dark(#dce2f780, #dce5ff12);
+  --active: light-dark(#e2e1ff, #acacff26);
+  --edge: inset 0 0 0 1px light-dark(#30468319, #e4ecff12);
+  --bad: light-dark(#b32946, #ffa1ae);
+  --good: light-dark(#126c58, #7de4c8);
+  --warn: light-dark(#945000, #ffd28b);
+}
+.lightMode #root {
+  background: linear-gradient(120deg, #e9e9fa, #f2f6ff 80%, #e4edf9);
+}
+.lightMode
+  :is(
+    aside,
+    .sheet,
+    .card,
+    .bulk,
+    .roleSwitch,
+    .secondary,
+    .tab.current,
+    .project.sel,
+    .workspaceNav .selected,
+    .commands .chosen,
+    .keycap,
+    .search,
+    .link,
+    .filter,
+    header .square,
+    .teamSide,
+    .workRow.current,
+    .plan,
+    blockquote,
+    .teamFields,
+    .shared,
+    .shared + .info
+  ) {
+  background: var(--surface);
+  box-shadow: var(--edge);
+  color: var(--text);
+}
+.lightMode
+  :is(
+    .project.sel,
+    .workRow.current,
+    .workspaceNav .selected,
+    .commands .chosen,
+    .tab.current
+  ) {
+  background: var(--active);
+}
+.lightMode
+  :is(
+    .workspaceNav button,
+    .project,
+    .crumb,
+    .foot button,
+    .appIdentity,
+    .addproject,
+    .agenda,
+    .row,
+    .tab,
+    .info,
+    .body label,
+    .markdown,
+    .agendaTitle,
+    .laneheader,
+    .updateRow,
+    .minirow,
+    .minihead,
+    .strip button,
+    .active,
+    .dayhero h1,
+    .dayline,
+    .dayhero .glassButton
+  ) {
+  color: var(--text);
+}
+.lightMode:not(.shortBanner) .dayhero {
+  background: #ebedfc;
+}
+.lightMode .dayhero:before {
+  opacity: 0.2;
+}
+.lightMode button:hover:not(.primary) {
+  background: #6778a514;
+  color: var(--text);
+}
+.lightMode dialog,
+.lightMode .appActions,
+.lightMode #discussion {
+  background: #f6f7ff;
+  color: var(--text);
+}
+.lightMode .body :is(input:not([type="radio"]), select, textarea),
+.lightMode input {
+  background: #fff;
+  color: var(--text);
+  border-color: var(--line);
+}
+.lightMode .search input {
+  background: transparent;
+}
+.lightMode .mark {
+  color: #364065;
+}
+.lightMode .primary {
+  background: #5846b3;
+  color: white;
+}
+.lightMode .tag {
+  color: #354162;
+}
+.lightMode
+  :is(
+    .card p,
+    .miniowners,
+    .plan label,
+    .updates select,
+    .devline,
+    .agenda span,
+    .appVersion
+  ) {
+  color: var(--sub);
+}
+section:has(.teamShell) .heading {
+  padding-block: 5px 13px;
+}
+section:has(.teamShell) .heading .summary {
+  display: none;
+}
+section:has(.teamShell) .heading h1 {
+  font-size: 26px;
+}
+.inspector {
+  overflow: hidden;
+  gap: 0;
+  padding: 0;
+  --inner: clamp(16px, 2.4cqw, 30px);
+}
+.inspector .inspectorScroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 17px var(--inner);
+}
+.inspectorScroll > * {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.workActions {
+  padding: 12px var(--inner);
+  background: var(--surface);
+}
+.inspectorScroll .hot,
+.cycleStats .hot {
+  margin-left: 0;
+}
+.itemMeta {
+  margin: 0;
+  gap: 16px;
+}
+.inspector .handover {
+  padding: 12px 15px;
+}
+@media (max-height: 700px) {
+  section:has(.teamShell) .heading {
+    padding-block: 2px 6px;
+  }
+  .inspector .inspectorScroll {
+    gap: 9px;
+    padding-block: 10px;
+  }
+  .teamTop h2 {
+    font-size: 17px;
+  }
+  .teamControls button {
+    min-height: 28px;
+  }
+  .teamShell {
+    padding-block: 2px 8px;
+  }
+  .teamTop .secondary {
+    padding: 5px 11px;
+  }
+  .workActions {
+    padding: 8px;
+  }
+  .teamTop p {
+    display: none;
+  }
+}
+.modeTag {
+  background: var(--active);
+  color: var(--accent);
+  border-radius: 12px;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.sprintStack {
+  overflow: auto;
+  margin-top: 16px;
+  padding: 2px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.sprintBlock {
+  background: var(--surface);
+  box-shadow: var(--edge);
+  border-radius: 18px;
+  padding: 18px 22px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sprintBlock.active {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--wash);
+}
+.sprintLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sprintLine > span,
+.sprintLine > button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.sprintLine > button:first-child {
+  white-space: normal;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+.sprintLine svg {
+  flex-shrink: 0;
+}
+.sprintBlock p,
+.sprintBlock small,
+.sprintBlock summary {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.sprintBlock summary {
+  display: list-item;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.sprintBlock h3 {
+  font-size: 19px;
+  margin: 5px 0;
+}
+.sprintBlock.active .sprintState {
+  color: var(--good);
+}
+.sprintBlock .cycleStats {
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.sprintLine + .sprintLine,
+.taskLine {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+.sprintStack .teamEmpty,
+.teamEmpty p {
+  margin-block: 14px;
+}
+.sprintBlock .taskLine small {
+  max-width: 32%;
+}
+@container (max-width:680px) {
+  .sprintBlock {
+    padding: 14px;
+  }
+  .sprintLine:not(.taskLine) {
+    flex-wrap: wrap;
+  }
+  .sprintLine:not(.taskLine) > span {
+    flex-basis: 100%;
+  }
+}

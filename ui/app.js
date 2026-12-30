@@ -165,11 +165,15 @@ function receive(data, mine) {
   }
   if (db && data.rev < db.rev) data = db;
   if (!db) {
+    if (data.preview && !widget) { hub=""; view="delivery"; }
     try {
       active = localStorage.getItem(widget ? "mini" : "board");
     } catch {}
   }
+  if (data.sources) { if(!widget)sourceDialog(data.sources);return; }
   db = data;
+  if(mine && data.selected && data.preview) {view="delivery";panel="overview";showAll=false;}
+  delete db.selected;
   const profileAdded = mine && editing?.kind === "claudeProfile";
   if (mine) {
     if (unsavedKey) persist(unsavedKey, null);
@@ -231,6 +235,7 @@ function reset() {
 function selectProject(id) {
   active = id;
   reset();
+  if(db.preview && !widget) {view="delivery";panel="overview";showAll=false;}
   receive(db, false);
 }
 function openBoard(a) {
@@ -328,7 +333,7 @@ function githubPanel() {
           'required type="url" placeholder="https://github.com/orgs/your-team/projects/1"',
         ) +
         '<label class="public"><input type="checkbox" name="allowPublic"> Allow a public board</label>' +
-        "<p>Future title, description, status, assignee and archive changes sync both ways. New tasks become shared drafts. Attachments, status reasons, dates, priority and covers stay on this Mac. You can share reasons on drafts later in Project settings.</p>",
+        "<p>Future title, description, status, assignee and archive changes sync both ways. New tasks become shared drafts when they reach the board. Existing GitHub items stay shared in the backlog. Attachments, status reasons, dates, priority and covers stay on this Mac. You can share reasons on drafts later in Project settings.</p>",
       submit("Connect and sync"),
     );
     return;
@@ -337,7 +342,7 @@ function githubPanel() {
     .filter((t) => t.conflict)
     .map((t) => {
       const diff = Object.keys(t.conflict)
-        .filter((k) => t.conflict[k] !== t[k])
+        .filter((k) => (t.conflictKeys || Object.keys(t.conflict)).includes(k) && t.conflict[k] !== t[k])
         .map(
           (k) =>
             '<div class="compare"><b>' +
@@ -346,7 +351,7 @@ function githubPanel() {
             esc(t[k]) +
             "</p><p>GitHub · " +
             esc(t.conflict[k]) +
-            "</p></div>",
+            "</p>"+dropdown("Keep", "resolve-"+t.id+"-"+k,{remote:"GitHub",local:"Trellis"},"remote")+"</div>",
         )
         .join("");
       return (
@@ -355,8 +360,7 @@ function githubPanel() {
         "</strong>" +
         diff +
         '<div class="flex">' +
-        button("take/" + t.id, "", "Use GitHub", "secondary") +
-        button("keep/" + t.id, "", "Keep Trellis", "secondary") +
+        button("resolveFields/" + t.id, "", "Apply choices", "secondary") +
         "</div></div>"
       );
     })
@@ -373,7 +377,7 @@ function githubPanel() {
       stamp(g.last) +
       "</p>" +
       (g.error ? '<p class="danger">' + esc(g.error) + "</p>" : "") +
-      "<p>Every minute while Trellis runs, it checks for remote edits. Local changes queue immediately. New tasks become drafts. Editing a title, description or assignee updates the underlying GitHub item.</p><p>Attachments, dates, priority and covers stay local. Status reasons " +
+      "<p>Every minute while Trellis runs, it checks for remote edits. Changes to shared tasks queue immediately. New tasks become drafts when they reach the board. Editing a title, description or assignee updates the underlying GitHub item.</p><p>Attachments, dates, priority and covers stay local. Status reasons " +
       (p.shareReasons === "on" ? "are shared on draft cards" : "stay local") +
       ". Archiving hides the item on both boards.</p></div>" +
       button("visit", "open", "Open GitHub board", "secondary") +
@@ -496,7 +500,10 @@ function drawDiscussion() {
     (remote.kind === "Issue" || remote.kind === "PullRequest" || remote.number || remote.url);
   const label = remote?.number ? "GitHub #" + remote.number :
     hasThread ? (remote.kind === "PullRequest" ? "GitHub pull request" : "GitHub issue") : "GitHub draft";
-  const shared = icon("github") + "<span>" + esc(label) + " · Shared with project members" +
+  const scheduled = modal.querySelector('[name=sprint]')?.value;
+  const held = !remote && (scrum() ? !scheduled || scheduled !== activeSprint()?.name : modal.querySelector('[name=placement]')?.value === "backlog");
+  const shared = held ? icon("backlog") + "<span>Local task · Will sync to GitHub when added to the board</span>" :
+    icon("github") + "<span>" + esc(label) + " · Shared with project members" +
     (task.id && !hasThread ? "<br>Comments are available on issues and pull requests." : "") +
     "</span>" + (remote?.url ? small("issue/" + task.id, "open", "Open on GitHub") : "");
   if (editing.shared !== shared) {
@@ -547,7 +554,7 @@ function drawDiscussion() {
   next.scrollTop = atBottom ? next.scrollHeight : top;
 }
 function ghStatus() {
-  if (p.demo || p.inbox) return "";
+  if (p.demo || p.inbox || p.mode==="personal" || p.iterationSource) return "";
   const g = p.github,
     attention = g && (g.error || g.conflicts || g.paused);
   return (
@@ -593,9 +600,11 @@ function render() {
   if (!db) return;
   let tasks = p?.tasks.filter((t) => !t.archived) || [];
   if (widget) {
-    renderMini(tasks);
+    renderMini(tasks.filter(t=>onBoard(p,t)));
     return;
   }
+  if(view==="sprints" && !scrum() || p?.mode==="personal" && ["delivery","backlog"].includes(view)) view="board";
+  if(view==="board") tasks=tasks.filter(t=>onBoard(p,t));
   const previousDay = $(".day")?.scrollTop || 0;
   let old = $(".lanes"),
     scroll = old?.scrollLeft || 0,
@@ -609,9 +618,10 @@ function render() {
   const menu = $("#appMenu");
   const menuFocus = menu?.contains(document.activeElement) ? document.activeElement.dataset.act : null;
   const identityFocus = document.activeElement?.id === "appIdentity";
+  applyAppearance();
   root.className = collapsed ? "reduced" : "";
   root.innerHTML =
-    '<aside><div class="brand" data-drag><i class="logo"><b></b><b></b><b></b></i>Trellis</div>'+
+    '<aside><div class="brand" data-drag><i class="logo"><b></b><b></b><b></b></i>Trellis'+(db.preview?'<span class="previewMark">Preview</span>':"")+'</div>'+
     workspaceNav()+'<div class="sidehead" data-drag>Projects' +
     small("create", "plus", "New project") +
     "</div><nav>" +
@@ -620,10 +630,10 @@ function render() {
     button("create", "plus", "Add project", "addproject") +
     '<div class="foot">' +
     (!collapsed ? updateButton() : "") +
-    button("widget", "widget", "Menu bar board") +
-    button("connect", "claude", "Claude Code") +
+    button("sources","folder","Import a copy")+
+    button("preferences", "filter", "Preferences") +
     button("manage", "folder", "Manage projects") +
-    appMenu(menu?.open) +
+    (db.preview?'<div class="localNote">2.0.2 · Mac preview</div>':appMenu(menu?.open)) +
     "</div></aside>" +
     "<section><header data-drag>" +
     small("sidebar", "sidebar", "Toggle sidebar") +
@@ -650,20 +660,17 @@ function render() {
         esc(p.name) +
         small("settings", "more", "Project settings") +
         "</h1>" +
+        (scrum()&&view==="board"&&activeSprint()?button("view/sprints","sprints",activeSprint().name+" · "+sprintDates(activeSprint()),"softLink"):"") +
         summary(tasks) +
         "</div>" +
         '<div class="integrations">' +
-        ghStatus() +
-        '<button data-act="connect" class="link">' +
-        icon("claude", 19) +
-        'Claude Code <span class="light ' +
-        (p.path && db.hook ? "connected" : "") +
-        '"></span>' +
-        (p.path ? (db.hook ? "Hook on" : "Hook off") : "Link project") +
-        "</button></div></div>" +
+        (db.preview?"":ghStatus()) +
+        button("settings","",workflows[p.mode]||"Kanban","modeTag","Project settings · Change workflow") +
+        (p.mode==="personal"?"":roleSwitcher()) + "</div></div>" +
         '<div class="tools">' +
         [
-          ["board", "Board"],
+          ...(p.mode==="personal"?[]:[["delivery","Delivery"],["backlog","Backlog"]]),
+          ...(scrum()?[["sprints","Sprints"]]:[]),["board", "Board"],
           ["list", "List"],
           ["date", "Roadmap"],
           ["archive", "Archive"],
@@ -698,7 +705,7 @@ function render() {
                 ...new Set(
                   p.tasks
                     .flatMap((t) =>
-                      p.github ? assignee(t).split(", ") : [t.person],
+                      p.github ? assignee(t).split(", ") : [t.assignee||t.person],
                     )
                     .filter(Boolean),
                 ),
@@ -750,6 +757,8 @@ function options(obj, val) {
 function matches(t) {
   return (
     t.archived === (view === "archive") &&
+    (view!=="board" || onBoard(p,t)) &&
+    (view!=="backlog" || inBacklog(p,t)) &&
     searchMatch(p,t,q) &&
     (!filter ||
       (filter === "high" && t.priority === "high") ||
@@ -759,7 +768,7 @@ function matches(t) {
         t.date < today() &&
         t.status !== "done") ||
       (filter.startsWith("P") &&
-        (p.github ? assignee(t).split(", ") : [t.person]).includes(
+        (p.github ? assignee(t).split(", ") : [t.assignee||t.person]).includes(
           filter.slice(1),
         )) ||
       filter === "T" + t.tag)
@@ -767,7 +776,14 @@ function matches(t) {
 }
 function paint() {
   const rows = p.tasks.filter(matches);
+  if (view==="sprints") return drawSprints(rows);
+  if (view==="board" && scrum() && !activeSprint()) {
+    $("#content").innerHTML='<div class="teamEmpty"><h2>No active sprint</h2><p>Start a sprint to see its work on the board. New tasks go to the backlog.</p>'+button("view/sprints","sprints","Plan a sprint","primary")+button("view/backlog","backlog","Backlog","secondary")+"</div>";
+    return;
+  }
+  if (["delivery","backlog"].includes(view)) { drawTeam(rows);return }
   if (view==="list") {$("#content").innerHTML=listPage(rows);return}
+  if(view==="board" && p.laneOrder?.length){customBoard(rows);return}
   if (view === "board") {
     $("#content").innerHTML =
       '<div class="lanes" style="--lanes:' +
@@ -1144,6 +1160,7 @@ function taskForm(id, status) {
     '<label>Task<textarea name="title" rows="2" maxlength="256" required placeholder="What needs to happen?">' +
       esc(t.title) +
       "</textarea></label>" +
+      placementField(t) +
       (p.github
         ? '<div class="shared"></div>' +
           field(
@@ -1166,22 +1183,22 @@ function taskForm(id, status) {
           "</datalist>"
         : "") +
       '<div class="noteArea"><div class="flex noteHeader"><label for="notesEditor">' +
-      (p.github ? "GitHub description · Shared" : "Notes") +
+      (p.github ? (t.remote ? "GitHub description · Shared" : "Draft description") : "Notes") +
       '</label><div class="noteModes">' +
       button("notes/write", "", "Write") + button("notes/preview", "", "Preview") +
       '</div></div><textarea id="notesEditor" name="notes" rows="5" maxlength="65536" placeholder="Context, acceptance criteria, links and decisions…">' +
       esc(t.notes) +
       '</textarea><div id="notesPreview" class="markdown" dir="auto" tabindex="0" hidden></div></div>' +
       (t.issue?button("capturedIssue","github","Open captured issue","secondary"):"")+
-      privateFields(t)+
+      teamFields(t)+privateFields(t)+
       '<div class="attachments"><div class="filetools">' +
       button("chooseFiles", "clip", "Attach files") +
       button("pasteFiles", "paste", "Paste") +
       '<span>Drop files here or ⌘ V</span></div><div id="filelist"></div></div>' +
       '<div class="pair">' +
-      dropdown("Status", "status", laneStates(), status || t.status) +
+      dropdown(p.github && t.remote?"Status · Shared":"Status", "status", laneStates(), status || t.status) +
       dropdown(
-        "Priority",
+        p.github?"Priority · Local":"Priority",
         "priority",
         { normal: "Normal", high: "High", low: "Low" },
         t.priority,
@@ -1191,7 +1208,7 @@ function taskForm(id, status) {
       field(
         '<span id="who">Owner</span>',
         "person",
-        t.person,
+        t.status==="waiting"?t.person:t.assignee||t.person,
         100,
         'placeholder="Name"',
       ) +
@@ -1206,13 +1223,13 @@ function taskForm(id, status) {
       ) +
       '<div class="target">' +
       field(
-        "Target date",
+        p.github?"Target date · Local":"Target date",
         "date",
         t.date,
         10,
         'type="date" min="0001-01-01" max="9999-12-31"',
       ) +
-      button("year", "", "Next year", "secondary") +
+      button("tomorrow", "", "Tomorrow", "secondary") +
       button("clear", "", "Clear") +
       "</div>" +
       '<label>Cover</label><div class="covers">' +
@@ -1362,8 +1379,8 @@ function updateStatus() {
     } else if (!own && editing.reasonCleared && !f.reason.value) {
       f.reason.value = t.reason;
     }
-    if (f.person.value === t.person && t.status === "waiting")
-      f.person.value = "";
+    if (f.person.value === t.person && t.status === "waiting") f.person.value = t.assignee||"";
+    if (wait && t.status!=="waiting" && f.person.value===(t.assignee||t.person))f.person.value="";
   }
 }
 function projectPictureControls(picture) {
@@ -1391,6 +1408,8 @@ function projectForm(x) {
   dialog(
     x ? "Project settings" : "New project",
     field("Project name", "name", x?.name, 60, "required") +
+      dropdown("Workflow","mode",x?.github?{kanban:"Kanban · Continuous board",scrum:"Scrum · Local sprint planning"}:{kanban:"Kanban · Continuous board",scrum:"Scrum · Separate backlog and sprint board",personal:"Personal · Simple local board"},x?.mode||"kanban") +
+      "<p>Scrum shows only the active sprint on the board. Switching workflows keeps your tasks.</p>" +
       '<div id="projectPicture" class="projectPicture">' +
       projectPictureControls(x?.picture) + "</div>" +
       '<label>Project color</label><div class="colors">' +
@@ -1526,10 +1545,10 @@ function commit(op, data) {
 }
 function saveTask(task, project = p.id) {
   const old = db.projects.find(x=>x.id===project)?.tasks.find(t=>t.id===task.id);
-  if(old && !task.uploads?.length && !task.detach?.length && !old.repeat){
+  if(old && !task.decision && !task.uploads?.length && !task.detach?.length && !old.repeat){
     const inverse={id:old.id,version:old.version+1};
-    for (const k of ["status","reason","person","archived","title","notes","date","priority","tag","cover","owners","privateNote","checklist","handoff","snooze","remind","depends","pr","preview","repeat","pinned"])
-      if(k in task || ["reason","person","remind","snooze","pinned"].includes(k))inverse[k]=old[k]??(k==="pinned"?false:"");
+    for (const k of ["status","reason","person","archived","title","notes","date","priority","tag","cover","owners","privateNote","checklist","handoff","snooze","remind","depends","pr","preview","repeat","pinned","epic","criteria","release","sprint","backlog","points","rank","kind","build","reviewer","evidence","links","requires","checked","lane","assignee"])
+      if(k in task || ["reason","person","remind","snooze","pinned"].includes(k))inverse[k]=old[k]??(["pinned","backlog"].includes(k)?false:["requires","checked"].includes(k)?[]:"");
     pendingUndo={project,task:inverse};
   }
   commit("save", { project, task });
@@ -1538,6 +1557,7 @@ modal.onsubmit = (e) => {
   e.preventDefault();
   if (!editing) return;
   let data = Object.fromEntries(new FormData(e.target));
+  if (submitTeam(data,e.target)) return;
   if (submitWorkspace(data)) return;
   if (editing.kind === "claudeProfile") {
     commit("claudeProfile", {name: data.name});
@@ -1588,6 +1608,8 @@ document.addEventListener("click", (e) => {
   if (target?.dataset.act === "markdownLink") e.preventDefault();
   if (!target || pending) return;
   let [a, id, other] = target.dataset.act.split("/");
+  if(!widget && sprintAction(a,id)) return;
+  if(!widget && teamAction(a,id,other,target)) return;
   if (!widget && workspaceAction(a,id,other,target)) return;
   if (widget && ["open", "new", "task"].includes(a)) {
     send("open", { id: p?.id || "", task: id || "", add: a === "new" });
@@ -1799,10 +1821,10 @@ document.addEventListener("click", (e) => {
       );
       break;
     }
-    case "year":
+    case "tomorrow":
     case "clear":
       modal.querySelector("[name=date]").value =
-        a === "year" ? new Date().getFullYear() + 1 + "-01-01" : "";
+        a === "tomorrow" ? dayAfter() : "";
       break;
   }
 });
@@ -1811,7 +1833,7 @@ document.addEventListener("change", (e) => {
     filter = e.target.value;
     paint();
   }
-  if (e.target.name === "status") updateStatus();
+  if (e.target.name === "status") { updateStatus(); if(modal.querySelector("[name=lane]"))modal.querySelector("[name=lane]").value=""; }
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "search" && p) {
@@ -1884,6 +1906,7 @@ document.addEventListener("drop", (e) => {
   const t = p.tasks.find((x) => x.id === dragId);
   unhighlight();
   if (!t || !status) return;
+  if(status.startsWith("custom")) {dropCustom(t,Number(status.slice(6)),e.target);return}
   if(status===t.status){
     const before=e.target.closest(".card")?.dataset.act.split("/")[1];
     if(before!==t.id)commit("order",{project:p.id,id:t.id,before:before||"",rev:db.rev});
