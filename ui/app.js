@@ -783,7 +783,15 @@ function paint() {
   const rows = p.tasks.filter(matches);
   if (view==="sprints") return drawSprints(rows);
   if (view==="board" && scrum() && !activeSprint()) {
-    $("#content").innerHTML='<div class="teamEmpty"><h2>No active sprint</h2><p>Start a sprint to see its work on the board. New tasks go to the backlog.</p>'+button("view/sprints","sprints","Plan a sprint","primary")+button("view/backlog","backlog","Backlog","secondary")+"</div>";
+    $("#content").innerHTML = `
+      <div class="teamEmpty sprintEmpty">
+        <h2>No active sprint</h2>
+        <p>Start a sprint to see its work on the board. New tasks go to the backlog.</p>
+        <div class="teamControls">
+          ${button("view/sprints", "sprints", "Plan a sprint", "primary")}
+          ${button("view/backlog", "backlog", "Backlog", "secondary")}
+        </div>
+      </div>`;
     return;
   }
   if (["delivery","backlog"].includes(view)) { drawTeam(rows);return }

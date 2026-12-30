@@ -169,7 +169,26 @@ final class DeliveryTest: NSObject, WKNavigationDelegate, WKScriptMessageHandler
         )
         try await sync()
         try await js(
-          "check(scrum()&&find('#workflow').value==='scrum'&&p.sprints.length,'Scrum migration');click('view/board');check(!find('.card'),'Idle board');click('view/backlog');click('new');find('[name=title]').value='Unplanned QA';check(find('[name=sprint]').value==='','New backlog assignment');find('form').requestSubmit()"
+          """
+          check(scrum() && find('#workflow').value==='scrum' && p.sprints.length,'Scrum migration');
+          click('view/board');
+          check(!find('.card'),'Idle board');
+          const plan=find('#content [data-act="view/sprints"]').getBoundingClientRect();
+          const backlog=find('#content [data-act="view/backlog"]').getBoundingClientRect();
+          check(plan.top===backlog.top && plan.height===backlog.height && backlog.left>=plan.right+8
+            && backlog.right<=innerWidth,'Idle board actions must align in one row with a gap');
+          """
+        )
+        try await snapshot("idle-board")
+        try await js(
+          """
+          find('#content [data-act="view/sprints"]').click();
+          check(view==='sprints','Plan a sprint opens Sprints');
+          click('view/board');
+          find('#content [data-act="view/backlog"]').click();
+          check(view==='backlog','Backlog opens the backlog');
+          click('new');find('[name=title]').value='Unplanned QA';check(find('[name=sprint]').value==='','New backlog assignment');find('form').requestSubmit()
+          """
         )
         try await sync()
         try await js(

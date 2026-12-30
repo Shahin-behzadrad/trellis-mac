@@ -389,6 +389,20 @@
 .teamEmpty {
   padding: 20px;
 }
+.sprintEmpty {
+  padding-inline: var(--pad);
+}
+.sprintEmpty h2 {
+  color: var(--text);
+}
+.sprintEmpty .teamControls {
+  align-items: stretch;
+  gap: 12px;
+}
+.sprintEmpty .teamControls button {
+  padding-inline: 15px;
+  white-space: nowrap;
+}
 .softLink {
   color: var(--accent);
   font-size: 13px;
