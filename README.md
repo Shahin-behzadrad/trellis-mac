@@ -34,7 +34,7 @@ The app folder must be writable. To update older builds or rebuild from source, 
 
 ## Planning and delivery in 2.0.3
 
-Existing boards open in Kanban. Use the workflow button beside the project name to choose **Scrum** or **Personal** in Project settings.
+Existing boards open in Kanban. Use the **Workflow** dropdown in the project header to switch directly between **Kanban**, **Scrum** and **Personal**. Changes save immediately for that project. Personal is available only on local boards. The **…** button still opens Project settings.
 
 - **Kanban** keeps work added from Backlog off the board until you select **Add to board**. Change **Placement** in the task editor to move work back to the backlog. Existing cards stay on the board.
 - **Scrum** keeps unscheduled work in Backlog. Create a sprint under **Sprints**, assign tasks, then start the sprint to see its work on the board. When completing a sprint, choose the backlog or a planned sprint for unfinished work. List and Roadmap cover the whole project.

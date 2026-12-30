@@ -1,7 +1,39 @@
 "use strict";
 
 icons.sprints = "M3 11a9 9 0 1 1 3 8M3 4v7h7M12 7v5l3 2";
-const workflows = { kanban: "Kanban", scrum: "Scrum", personal: "Personal" };
+function workflowChoices(project, detailed = false) {
+  const choices = { kanban: "Kanban", scrum: "Scrum" };
+  if (!project?.github) choices.personal = "Personal";
+  if (detailed) {
+    choices.kanban += " · Continuous board";
+    choices.scrum += project?.github
+      ? " · Local sprint planning"
+      : " · Separate backlog and sprint board";
+    if (choices.personal) choices.personal += " · Simple local board";
+  }
+  return choices;
+}
+
+function workflowPicker(project) {
+  return `<label class="workflowPicker">
+    <span>Workflow</span>
+    <select id="workflow" aria-label="Workflow" title="Switch project workflow" ${pending === "workflow" ? "disabled" : ""}>
+      ${options(workflowChoices(project), project.mode || "kanban")}
+    </select>
+    ${icon("down", 14)}
+  </label>`;
+}
+
+function changeWorkflow(picker) {
+  const current = p.mode || "kanban";
+  if (pending || picker.value === current) {
+    picker.value = current;
+    return;
+  }
+  picker.disabled = true;
+  commit("workflow", { project: p.id, rev: db.rev, mode: picker.value });
+}
+
 const scrum = (x = p) => x?.mode === "scrum";
 const activeSprint = (x = p) => x?.sprints?.find((s) => s.state === "active");
 const onBoard = (x, t) =>

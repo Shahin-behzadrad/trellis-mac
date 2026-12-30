@@ -20,9 +20,11 @@ final class DeliveryTest: NSObject, WKNavigationDelegate, WKScriptMessageHandler
   }
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
     let v = message.body as! [String: Any]
-    if ["save", "cycle", "rank", "restoreCard", "savePlan", "project", "sprint", "iterations"]
-      .contains(v["op"] as! String)
-    {
+    if [
+      "save", "cycle", "rank", "restoreCard", "savePlan", "project", "workflow", "sprint",
+      "iterations",
+    ]
+    .contains(v["op"] as! String) {
       requests.append(v)
     }
   }
@@ -57,6 +59,14 @@ final class DeliveryTest: NSObject, WKNavigationDelegate, WKScriptMessageHandler
         #"""
           const find=s=>document.querySelector(s),click=k=>{const el=find('[data-act="'+k+'"]');if(!el)throw Error('Missing '+k);el.click()},check=(ok,m)=>{if(!ok)throw Error(m)};
           const item=()=>p.tasks.find(t=>t.sample);
+          const switchWorkflow=mode=>{
+            const picker=find('#workflow');
+            check(picker && !picker.disabled && !modal.open,'Header workflow picker available');
+            picker.value=mode;
+            check(picker.value===mode,'Available workflow');
+            picker.dispatchEvent(new Event('change',{bubbles:true}));
+            check(!modal.open && picker.disabled,'Switch directly while saving');
+          };
         """# + script, arguments: args, in: nil, in: .page
       ) { result in continuation.resume(with: result.map { _ in () }) }
     }
@@ -155,10 +165,11 @@ final class DeliveryTest: NSObject, WKNavigationDelegate, WKScriptMessageHandler
           ["v": imported])
         requests.removeFirst()
         try await js(
-          "click('settings');find('[name=mode]').value='scrum';find('form').requestSubmit()")
+          "check(find('#workflow').value==='kanban' && find('#workflow').options.length===3,'Local workflow choices');click('settings');check(find('[name=mode]').value==='kanban','Project settings available');click('cancel');switchWorkflow('scrum')"
+        )
         try await sync()
         try await js(
-          "check(scrum()&&p.sprints.length,'Scrum migration');click('view/board');check(!find('.card'),'Idle board');click('view/backlog');click('new');find('[name=title]').value='Unplanned QA';check(find('[name=sprint]').value==='','New backlog assignment');find('form').requestSubmit()"
+          "check(scrum()&&find('#workflow').value==='scrum'&&p.sprints.length,'Scrum migration');click('view/board');check(!find('.card'),'Idle board');click('view/backlog');click('new');find('[name=title]').value='Unplanned QA';check(find('[name=sprint]').value==='','New backlog assignment');find('form').requestSubmit()"
         )
         try await sync()
         try await js(
@@ -168,6 +179,13 @@ final class DeliveryTest: NSObject, WKNavigationDelegate, WKScriptMessageHandler
         try await js("click('startSprint/'+p.sprints[0].id);find('form').requestSubmit()")
         try await sync()
         try await snapshot("sprints")
+        try await js("switchWorkflow('kanban')")
+        try await sync()
+        try await js(
+          "check(view==='board' && find('#workflow').value==='kanban','Return to board from Sprints');switchWorkflow('scrum')"
+        )
+        try await sync()
+        try await js("check(activeSprint()?.name===item().sprint,'Active sprint preserved')")
         try await js(
           "click('view/board');check(!find('.laneheader').textContent.includes('Backlog') && find('.card')&&!find('#content').textContent.includes('Unplanned QA'),'Backlog leaked onto board');click('new');check(find('[name=sprint]').value===activeSprint().name,'Board assignment');click('cancel');click('view/backlog');click('inspectTask/'+p.tasks.find(t=>t.title==='Unplanned QA').id);click('scheduleTask/'+p.tasks.find(t=>t.title==='Unplanned QA').id);find('form').requestSubmit()"
         )
@@ -187,14 +205,15 @@ final class DeliveryTest: NSObject, WKNavigationDelegate, WKScriptMessageHandler
         try await js("click('finishSprint/'+activeSprint().id);find('form').requestSubmit()")
         try await sync()
         try await js(
-          "click('view/backlog');check(find('.teamSide').textContent.includes('Unplanned QA'),'Backlog rollover');click('settings');find('[name=mode]').value='personal';find('form').requestSubmit()"
+          "click('view/backlog');check(find('.teamSide').textContent.includes('Unplanned QA'),'Backlog rollover');switchWorkflow('personal')"
         )
         try await sync()
         try await js(
-          "check(view==='board' && find('#content').textContent.includes('Unplanned QA')&&!find('[data-act=\"view/sprints\"]'),'Personal board')"
+          "check(view==='board' && find('#workflow').value==='personal' && find('#content').textContent.includes('Unplanned QA')&&!find('[data-act=\"view/sprints\"]'),'Personal board')"
         )
         try await js(
           """
+          check(!workflowChoices({github:{}}).personal,'No Personal on linked projects');
           p.mode="scrum"; const t=p.tasks[0]; p.sprints[0].iteration="a";p.sprints[0].githubTitle="First";
           t.sprint=p.sprints[0].name;
           p.iterationSource={label:"Sprint",url:"https://github.com/users/example/projects/1",items:{[t.id]:{base:"a",remote:"",writable:true}}};

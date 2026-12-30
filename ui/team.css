@@ -793,12 +793,42 @@ section:has(.teamShell) .heading h1 {
     display: none;
   }
 }
-.modeTag {
-  background: var(--active);
+.workflowPicker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-size: 13px;
   color: var(--accent);
-  border-radius: 12px;
+}
+.workflowPicker select {
+  appearance: none;
+  cursor: pointer;
+  padding: 8px 29px 8px 78px;
+  border-radius: 11px;
+  background: var(--active);
+  box-shadow: var(--edge);
+  font-weight: 600;
+}
+.workflowPicker span,
+.workflowPicker svg {
+  position: absolute;
+  pointer-events: none;
+}
+.workflowPicker span {
+  left: 12px;
+  color: var(--sub);
   font-size: 12px;
-  padding: 5px 10px;
+}
+.workflowPicker svg {
+  right: 9px;
+}
+.workflowPicker select:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.workflowPicker select:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }
 .sprintStack {
   overflow: auto;

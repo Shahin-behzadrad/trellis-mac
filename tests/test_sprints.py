@@ -37,6 +37,17 @@ class Sprints(unittest.TestCase):
         self.p = json.loads(buf.getvalue())["projects"][-1]
         return self.p
 
+    def test_workflow_only_changes_selected_project_and_validates_revision(self):
+        before = self.read()
+        changed = self.ui("workflow", mode="personal")
+        self.assertEqual(changed, {**before["projects"][0], "mode": "personal"})
+        for bad in (dict(mode="other"), dict(mode="kanban", rev=before["rev"])):
+            with self.assertRaises(ValueError):
+                self.ui("workflow", **bad)
+        self.assertEqual(self.read()["projects"][0], changed)
+        self.ui("workflow", mode="scrum")
+        self.assertEqual(self.read()["projects"][0]["tasks"], changed["tasks"])
+
     def test_sprint_validation_and_concurrent_changes(self):
         self.ui("project", id=self.pid, name="Scrum", mode="scrum")
         first = self.p["sprints"][0]

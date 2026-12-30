@@ -478,7 +478,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         defaults.set(shortcut, forKey:"captureKey")
         call(main, "shortcutChanged(key)", ["key":shortcut])
       }
-    case "sources", "sprint", "iterations", "switchCycle", "recover", "snapshot", "readBoard", "loadChecks", "rank", "cycle", "restoreCard":
+    case "sources", "workflow", "sprint", "iterations", "switchCycle", "recover", "snapshot", "readBoard", "loadChecks", "rank", "cycle", "restoreCard":
       if v === main { run(a, v) }
     case "savePlan":
       guard v === main,let plan = a["plan"] as? [String:Any] else {return}

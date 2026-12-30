@@ -400,6 +400,23 @@ class Integration(unittest.TestCase):
         )
         self.assertFalse(self.calls)
 
+    def test_workflow_switch_does_not_publish_future_sprint(self):
+        with self.m["locked"]() as db:
+            p = self.m["get"](db["projects"], self.pid)
+            p.update(mode="scrum", sprints=[dict(name="Next", state="planned", id="s")])
+        self.save(title="Future", sprint="Next")
+        for mode in ("kanban", "scrum"):
+            with self.m["locked"]() as db:
+                self.m["sprints"].mode(self.m["get"](db["projects"], self.pid), mode)
+            self.sync()
+            self.assertFalse(self.calls)
+            self.assertFalse(self.gh.pending(self.read()))
+            task = next(t for t in self.read()["tasks"] if t["title"] == "Future")
+            self.assertEqual(task["sprint"], "Next")
+            self.assertEqual(task["backlog"], mode == "kanban")
+        with self.assertRaises(ValueError):
+            self.m["sprints"].mode(self.read(), "personal")
+
     def test_planned_sprint_waits_until_active(self):
         with self.m["locked"]() as db:
             p = self.m["get"](db["projects"], self.pid)

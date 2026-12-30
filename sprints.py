@@ -12,6 +12,19 @@ def mode(p, value):
     require(
         value != "personal" or not p.get("github"), "Use a local project for Personal."
     )
+    # Switching views must not queue future sprint drafts for publication.
+    if p.get("github") and p.get("mode") != value:
+        for t in p["tasks"]:
+            if t.get("remote") or t["archived"]:
+                continue
+            if p.get("mode") == "scrum" and not gh.ready_to_publish(p, t):
+                backlog = True
+            elif value == "scrum" and t.get("sprint"):
+                backlog = False
+            else:
+                continue
+            if backlog != t.get("backlog", False):
+                t.update(backlog=backlog, version=t["version"] + 1)
     p["mode"] = value
     if value != "scrum":
         return

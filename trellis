@@ -342,7 +342,7 @@ def save(p, a, actor):
     elif "backlog" in a:
         ensure(type(a["backlog"]) is bool, "Choose Board or Backlog.")
         t["backlog"] = a["backlog"]
-        if t["backlog"]:
+        if t["backlog"] and not (old or {}).get("backlog"):
             t["sprint"] = ""
     flow.plan(p, t, a, old, t["updated"])
     if (
@@ -1299,6 +1299,11 @@ def ui(a):
                     {**a, "op": "resume" if a.get("mode") == "resume" else "start"},
                     "App",
                 )
+            elif op == "workflow":
+                ensure(db["rev"] == a["rev"], "Project changed. Try switching again.")
+                p = get(db["projects"], a["project"])
+                ensure(not p.get("hidden"), "Restore the project first.")
+                sprints.mode(p, a["mode"])
             elif op == "sprint":
                 ensure(db["rev"] == a["rev"], "Project changed. Reopen the sprint.")
                 sprints.manage(get(db["projects"], a["project"]), a)

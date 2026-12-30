@@ -153,6 +153,11 @@ function remember() {
 }
 function receive(data, mine) {
   if (data.error) {
+    const picker = $("#workflow");
+    if (pending === "workflow" && picker) {
+      picker.value = p.mode || "kanban";
+      picker.disabled = false;
+    }
     pendingUndo = unsavedKey = null;
     pending = false;
     toast(data.error);
@@ -665,7 +670,7 @@ function render() {
         "</div>" +
         '<div class="integrations">' +
         (db.preview?"":ghStatus()) +
-        button("settings","",workflows[p.mode]||"Kanban","modeTag","Project settings · Change workflow") +
+        workflowPicker(p) +
         (p.mode==="personal"?"":roleSwitcher()) + "</div></div>" +
         '<div class="tools">' +
         [
@@ -1408,7 +1413,7 @@ function projectForm(x) {
   dialog(
     x ? "Project settings" : "New project",
     field("Project name", "name", x?.name, 60, "required") +
-      dropdown("Workflow","mode",x?.github?{kanban:"Kanban · Continuous board",scrum:"Scrum · Local sprint planning"}:{kanban:"Kanban · Continuous board",scrum:"Scrum · Separate backlog and sprint board",personal:"Personal · Simple local board"},x?.mode||"kanban") +
+      dropdown("Workflow", "mode", workflowChoices(x, true), x?.mode || "kanban") +
       "<p>Scrum shows only the active sprint on the board. Switching workflows keeps your tasks.</p>" +
       '<div id="projectPicture" class="projectPicture">' +
       projectPictureControls(x?.picture) + "</div>" +
@@ -1829,6 +1834,7 @@ document.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (e.target.id === "workflow") return changeWorkflow(e.target);
   if (e.target.id === "filter") {
     filter = e.target.value;
     paint();
